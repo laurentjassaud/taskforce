@@ -646,9 +646,9 @@ export default {
     map: {
       title: 'La carte',
       lead: 'Au centre, la carte et ses pions.',
-      zoom: { term: 'Zoom', text: 'Molette de la souris, ou boutons − / + en haut à droite.' },
-      pan: { term: 'Se déplacer', text: 'Maintenez le clic droit enfoncé et faites glisser pour faire défiler la carte.' },
-      stack: { term: 'Piles de pions', text: "Survolez un pion empilé pour voir en grand tous les pions de l'hex." },
+      zoom: { term: 'Zoom', text: 'Molette de la souris, ou boutons − / + de la barre d’outils.' },
+      pan: { term: 'Se déplacer', text: 'Maintenez le clic droit enfoncé et faites glisser pour faire défiler la carte — au doigt, faites-la simplement glisser.' },
+      stack: { term: 'Piles de pions', text: "Survolez un pion empilé (au doigt : touchez-le) pour voir en grand tous les pions de l'hex." },
     },
     units: {
       title: 'Jouer ses unités',
@@ -656,7 +656,7 @@ export default {
       select: { term: 'Déplacer une unité', text: "Cliquez sur une de vos unités pour la sélectionner, puis cliquez sur l'hex de destination." },
       highlight: { term: 'Hex surlignés', text: "Les hex atteignables avec les points de mouvement restants sont mis en évidence. Il en va de même pour les hex d'entrée d'un renfort sélectionné." },
       drag: { term: 'Déplacer un pion', text: 'Glissez-déposez un pion sur la carte, ou depuis le panneau des renforts. Aucune règle n’est vérifiée : à vous de les appliquer.' },
-      menu: { term: 'Menu du pion', text: "Clic droit sur un pion : le replacer dans les renforts, l'éliminer, ou annuler son mouvement." },
+      menu: { term: 'Menu du pion', text: "Clic droit sur un pion (au doigt : appui long) : le replacer dans les renforts, l'éliminer, ou annuler son mouvement." },
       undo: { term: 'Retour arrière', text: 'Annule le dernier mouvement pendant la phase Mouvement.' },
     },
     panel: {

@@ -303,8 +303,8 @@ onUnmounted(() => {
 <template>
   <div v-if="started" class="app">
     <p class="game-banner">
-      <span class="version" :title="APP_VERSION">v. {{ APP_RELEASE }}</span>
-      {{ $t('summary.scenario', { name: settingsInfo.scenario }) }} · {{ $t('summary.party', { name: settingsInfo.party }) }} · {{ $t('lobby.onlineTag') }}
+      <span class="banner-summary"><span class="version" :title="APP_VERSION">v. {{ APP_RELEASE }}</span>
+        {{ $t('summary.scenario', { name: settingsInfo.scenario }) }} · {{ $t('summary.party', { name: settingsInfo.party }) }} · {{ $t('lobby.onlineTag') }}</span>
       <!-- À gauche : le bord droit passe sous les panneaux latéraux ouverts. -->
       <span class="banner-actions">
         <button type="button" class="banner-button" :title="$t('lobby.resumeHint')" @click="copyResume">
@@ -453,6 +453,11 @@ onUnmounted(() => {
   color: var(--c-ink);
   background: var(--c-paper);
   border-bottom: 1px solid var(--c-line);
+}
+/* Résumé de la partie : sans boîte à lui, ses morceaux restent des éléments
+   du bandeau — il ne sert qu'à le cacher sur petit écran. */
+.banner-summary {
+  display: contents;
 }
 .banner-players {
   display: inline-flex;
@@ -841,6 +846,35 @@ onUnmounted(() => {
 @media (prefers-reduced-motion: reduce) {
   .pulse {
     animation: none;
+  }
+}
+
+/* Petit écran (téléphone, même requête que HexMap.vue) : la page tient dans
+   l'écran, le plateau prenant tout ce que le bandeau laisse ; le bandeau
+   garde ses boutons, ses joueurs et ses alertes, sans le résumé de la
+   partie. */
+@media (max-width: 760px), (max-height: 500px) {
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+  }
+  .game-banner {
+    flex: none;
+    padding: 4px 12px;
+    font-size: var(--fs-xs);
+  }
+  .banner-summary {
+    display: none;
+  }
+  .banner-actions {
+    margin-left: 0;
+  }
+  .app > .hexmap {
+    flex: 1;
+    min-height: 0;
+    height: auto;
   }
 }
 </style>

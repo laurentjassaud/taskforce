@@ -91,4 +91,32 @@ onMounted(async () => {
   background: var(--c-paper);
   border-bottom: 1px solid var(--c-line);
 }
+
+/* Petit écran (téléphone, même requête que HexMap.vue) : la page tient dans
+   l'écran — bandeau sur une ligne, le plateau prend le reste, sa carte
+   défilant seule ; à l'horizontale, sans bandeau. */
+@media (max-width: 760px), (max-height: 500px) {
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+  }
+  .setup-banner {
+    flex: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .app > .hexmap {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+  }
+}
+@media (max-height: 500px) {
+  .setup-banner {
+    display: none;
+  }
+}
 </style>

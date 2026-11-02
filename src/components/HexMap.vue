@@ -3075,6 +3075,11 @@ function showSightingTip(mark, event) {
   sightingTip.value = { anchor: event.target.getBoundingClientRect(), counters: mark.sightings,
     title: t('duelRecon.marksTitle', { hex: hexId(mark.col + 1, mark.row) }) }
 }
+// Survol à la souris ; au doigt, la bulle s'ouvre à l'appui (cf.
+// Counter.vue, même raison : Safari iOS avalerait le clic).
+const onSightingEnter = (mark, event) => { if (event.pointerType === 'mouse') showSightingTip(mark, event) }
+const onSightingLeave = (event) => { if (event.pointerType === 'mouse') sightingTip.value = null }
+const onSightingTap = (mark, event) => { if (event.pointerType !== 'mouse') showSightingTip(mark, event) }
 /** Clic sur un triangle : vaut clic sur son hex. */
 function onSightingMarkClick(mark) {
   const hex = hexes.value.find((candidate) => candidate.c === mark.col && candidate.r === mark.row)
@@ -4084,6 +4089,9 @@ function onCounterDragStart(id, ev) {
   // de son tour d'arrivée (cf. `canEnterThisTurn`) — un pion déjà sur la
   // carte (mouvement) n'est pas concerné.
   if (!onMap && !canEnterThisTurn(counter)) { ev?.preventDefault(); return }
+  // Glisser natif d'un renfort lancé par un appui long (Android), alors que
+  // le doigt le fait déjà glisser (cf. plus bas) : un seul glisser.
+  if (ev?.dataTransfer && draggedCounterId.value != null) { ev.preventDefault(); return }
   draggedCounterId.value = id
   // Le pion glissé quitte sa pile : au dépôt, il se retrouverait sous la
   // souris sans nouveau `mouseenter`, avec la pile de son ANCIEN hex.
@@ -4096,16 +4104,22 @@ function onCounterDragStart(id, ev) {
     ev.dataTransfer.setData('text/plain', String(id))
     return
   }
-  // Glisser "souris" (pion Counter.vue déjà posé sur la carte, <image> SVG) :
-  // le DnD natif HTML5 ne se déclenche jamais de façon fiable sur une <image>
-  // SVG (confirmé en test réel ET automatisé — `dragstart` ne part pas malgré
-  // draggable="true"), donc on suit nous-mêmes la souris jusqu'au relâchement.
+  // Glisser "pointeur" (pion Counter.vue déjà posé sur la carte, <image>
+  // SVG ; ou, au doigt, renfort <img> du panneau — cf. ReinforcementsPanel.
+  // vue) : le DnD natif HTML5 ne se déclenche jamais de façon fiable sur une
+  // <image> SVG (confirmé en test réel ET automatisé — `dragstart` ne part
+  // pas malgré draggable="true"), ni au doigt ; on suit donc nous-mêmes le
+  // pointeur (souris, doigt, stylet) jusqu'au relâchement.
   const loc = svgPointFromEvent(ev)
   if (loc) dragCurrentPx.value = { x: loc.x, y: loc.y }
-  const image = ev?.target?.closest?.('image')
-  if (image) dragGhost.value = { src: image.getAttribute('href'), x: ev.clientX, y: ev.clientY, size: image.getBoundingClientRect().width }
-  window.addEventListener('mousemove', onCounterDragMove)
-  window.addEventListener('mouseup', onCounterDragEnd)
+  const image = ev?.target?.closest?.('image, img')
+  if (image) {
+    dragGhost.value = { src: image.getAttribute('href') ?? image.getAttribute('src'), x: ev.clientX, y: ev.clientY,
+      size: image.getBoundingClientRect().width }
+  }
+  window.addEventListener('pointermove', onCounterDragMove)
+  window.addEventListener('pointerup', onCounterDragEnd)
+  window.addEventListener('pointercancel', onCounterDragCancel)
 }
 
 function onCounterDragMove(ev) {
@@ -4114,15 +4128,36 @@ function onCounterDragMove(ev) {
   if (dragGhost.value) dragGhost.value = { ...dragGhost.value, x: ev.clientX, y: ev.clientY }
 }
 
+function stopCounterDrag() {
+  window.removeEventListener('pointermove', onCounterDragMove)
+  window.removeEventListener('pointerup', onCounterDragEnd)
+  window.removeEventListener('pointercancel', onCounterDragCancel)
+}
+/** Glisser interrompu par le navigateur (le doigt fait défiler la carte) :
+ *  le pion ne bouge pas. */
+function onCounterDragCancel() {
+  stopCounterDrag()
+  dragCurrentPx.value = null
+  dragGhost.value = null
+  draggedCounterId.value = null
+}
+/** Le pointeur est-il au-dessus du panneau latéral ? */
+const overSidePanel = (ev) => !!document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.dc-root')
+
 function onCounterDragEnd(ev) {
-  window.removeEventListener('mousemove', onCounterDragMove)
-  window.removeEventListener('mouseup', onCounterDragEnd)
+  stopCounterDrag()
   const loc = svgPointFromEvent(ev) ?? dragCurrentPx.value
   dragCurrentPx.value = null
   dragGhost.value = null
   const id = draggedCounterId.value
   draggedCounterId.value = null
   if (!loc || id == null) return
+  // Renfort glissé au doigt depuis le panneau : posé comme au glisser natif
+  // (cf. onMapDrop) — lâché sur le panneau, il y reste.
+  if (!counters.value.some((counter) => String(counter.id) === String(id))) {
+    if (!overSidePanel(ev)) placeReinforcement(id, pixelToHex(loc.x, loc.y))
+    return
+  }
   if (props.duel && phase.value === PHASE_SETUP) { dropDuelCounter(id, ev, loc); return }
   const hex = pixelToHex(loc.x, loc.y)
   if (!hex) return
@@ -4146,7 +4181,7 @@ function onCounterDragEnd(ev) {
  *  retourne aux renforts —, ou sur un hex de la zone de son camp (cf.
  *  `entryHexesOf`) — il s'y pose ; ailleurs, il reste où il était. */
 function dropDuelCounter(id, ev, loc) {
-  if (document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.dc-root')) {
+  if (overSidePanel(ev)) {
     returnCounterToReinforcements(id)
     return
   }
@@ -4161,8 +4196,7 @@ function dropDuelCounter(id, ev, loc) {
 }
 
 onUnmounted(() => {
-  window.removeEventListener('mousemove', onCounterDragMove)
-  window.removeEventListener('mouseup', onCounterDragEnd)
+  stopCounterDrag()
   stopAutoMoveAnimation()
 })
 
@@ -4195,28 +4229,31 @@ function onMapDrop(ev) {
   const pt = svg.createSVGPoint()
   pt.x = ev.clientX; pt.y = ev.clientY
   const loc = pt.matrixTransform(svg.getScreenCTM().inverse())
-  const hex = pixelToHex(loc.x, loc.y)
-  if (hex) {
-    // Un pion déjà posé sur la carte emprunte désormais le glisser "souris"
-    // (cf. onCounterDragEnd), qui ne passe pas par l'événement natif `drop` —
-    // on n'arrive ici que pour un renfort pas encore sur la carte, glissé
-    // depuis le panneau "Renfort ..." (glisser-déposer libre, système 1, cf.
-    // entrée en jeu dans le commentaire de `entryHexSet`).
-    const reinforcement = allCounters.value.find((counter) => String(counter.id) === String(draggedCounterId.value))
-    // Mode Assisté (mise en place) : camp actif, et phase qui l'autorise ; à
-    // deux joueurs, dans la zone de mise en place du pion (cf. `entryHexesOf`).
-    const allowed = reinforcement && canEnterThisTurn(reinforcement)
-      && (!props.assisted || (canControl(reinforcement) && canPlaceNow(reinforcement)))
-      && (!props.duel || entryHexesOf(reinforcement).has(hex.col + ',' + hex.row))
-    if (allowed) {
-      const placed = { ...instanceOf(reinforcement), ...hex }
-      counters.value.push(placed)
-      emit('move', { counterId: placed.id, col: placed.col, row: placed.row })
-      log('place', t('log.enters', { unit: placed.name, hex: hexId(placed.col + 1, placed.row) }),
-        { counterId: placed.id, col: placed.col, row: placed.row })
-    }
-  }
+  // Un pion déjà posé sur la carte emprunte le glisser "pointeur" (cf.
+  // onCounterDragEnd), qui ne passe pas par l'événement natif `drop` — on
+  // n'arrive ici que pour un renfort pas encore sur la carte, glissé à la
+  // souris depuis le panneau "Renfort ...".
+  placeReinforcement(draggedCounterId.value, pixelToHex(loc.x, loc.y))
   draggedCounterId.value = null
+}
+
+/** Renfort `id` lâché sur l'hex `hex` (glisser-déposer libre, système 1, cf.
+ *  entrée en jeu dans le commentaire de `entryHexSet`) : natif à la souris
+ *  (cf. onMapDrop), suivi par HexMap.vue au doigt (cf. onCounterDragEnd). */
+function placeReinforcement(id, hex) {
+  if (!hex) return
+  const reinforcement = allCounters.value.find((counter) => String(counter.id) === String(id))
+  // Mode Assisté (mise en place) : camp actif, et phase qui l'autorise ; à
+  // deux joueurs, dans la zone de mise en place du pion (cf. `entryHexesOf`).
+  const allowed = reinforcement && canEnterThisTurn(reinforcement)
+    && (!props.assisted || (canControl(reinforcement) && canPlaceNow(reinforcement)))
+    && (!props.duel || entryHexesOf(reinforcement).has(hex.col + ',' + hex.row))
+  if (!allowed) return
+  const placed = { ...instanceOf(reinforcement), ...hex }
+  counters.value.push(placed)
+  emit('move', { counterId: placed.id, col: placed.col, row: placed.row })
+  log('place', t('log.enters', { unit: placed.name, hex: hexId(placed.col + 1, placed.row) }),
+    { counterId: placed.id, col: placed.col, row: placed.row })
 }
 
 /** Applique un déplacement reçu d'un autre joueur (WebSocket) — ne réémet
@@ -4682,6 +4719,17 @@ function onMapDragMove(event) {
 function onMapDragEnd() {
   mapDrag.value = null
 }
+// Au doigt, la carte défile d'elle-même (cf. `.map-wrap`, `any-pointer:
+// coarse`) — sauf en partant d'un pion qui se glisse (cf. `.touch-drag`) :
+// ceux de la mise en place, ou tous hors partie Assistée.
+const countersDraggable = computed(() => draggable.value || (props.duel && phase.value === PHASE_SETUP))
+/** Appui sur la carte : au doigt, il referme la fenêtre de survol ouverte
+ *  par l'appui précédent (cf. Counter.vue, `onPressUp`). */
+function onMapPointerDown(event) {
+  if (event.pointerType === 'mouse') return
+  hoveredCounter.value = null
+  sightingTip.value = null
+}
 </script>
 
 <template>
@@ -4752,12 +4800,12 @@ function onMapDragEnd() {
     <div class="map-area">
     <main class="map-wrap" ref="mapWrapRef" :class="{ dragging: !!mapDrag }" @mousedown.right.prevent="onMapDragStart"
       @mousemove="onMapDragMove" @mouseup="onMapDragEnd" @mouseleave="onMapDragEnd" @contextmenu.prevent
-      @wheel.prevent="onMapWheel" @scroll="hoveredCounter = null; sightingTip = null">
+      @wheel.prevent="onMapWheel" @scroll="hoveredCounter = null; sightingTip = null" @pointerdown="onMapPointerDown">
       <!-- Marge à droite de la largeur du panneau latéral : le bord est de la
            carte défile jusqu'à côté du panneau ouvert (ex. zone de mise en
            place américaine, à deux joueurs). -->
       <div class="map-canvas">
-      <svg ref="svgRef" class="map-svg"
+      <svg ref="svgRef" class="map-svg" :class="{ 'touch-drag': countersDraggable }"
         :style="{ width: map.imageWidth * zoom + 'px', height: map.imageHeight * zoom + 'px' }"
         :viewBox="`0 0 ${map.imageWidth} ${map.imageHeight}`" preserveAspectRatio="none" @dragover.prevent
         @drop.prevent="onMapDrop">
@@ -4883,7 +4931,8 @@ function onMapDragEnd() {
         <g v-if="duelSightingMarks.length" class="duel-sighting-marks">
           <polygon v-for="mark in duelSightingMarks" :key="mark.key" class="duel-sighting-mark" :points="mark.points"
             :style="{ fill: mark.color }" vector-effect="non-scaling-stroke"
-            @mouseenter="showSightingTip(mark, $event)" @mouseleave="sightingTip = null" @click="onSightingMarkClick(mark)" />
+            @pointerenter="onSightingEnter(mark, $event)" @pointerleave="onSightingLeave" @pointerup="onSightingTap(mark, $event)"
+            @click="onSightingMarkClick(mark)" />
         </g>
 
         <g v-if="showCounters" class="counters">
@@ -5138,6 +5187,8 @@ function onMapDragEnd() {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  /* Mobile : la hauteur visible, barre d'adresse comprise. */
+  height: 100dvh;
 }
 
 .toolbar {
@@ -5245,6 +5296,19 @@ function onMapDragEnd() {
   flex: 1;
   min-height: 0;
   background: var(--c-paper);
+}
+/* Écran tactile : la carte défile au doigt — à la souris, au clic droit
+   maintenu (cf. `onMapDragStart`) — sans entraîner la page avec elle. */
+@media (any-pointer: coarse) {
+  .map-wrap {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+}
+/* Un pion qui se glisse (cf. `countersDraggable`) : le doigt le déplace, il
+   ne fait pas défiler la carte. */
+.map-svg.touch-drag :deep(.counter-img) {
+  touch-action: none;
 }
 
 /* Le joueur garde la main (cf. `handKept`) : centré sur la partie visible de
@@ -5634,6 +5698,9 @@ polygon.hex.entry:hover {
   display: flex;
   align-items: center;
   gap: 10px;
+  /* Sa largeur à lui : à `left: 50%`, il n'aurait que la moitié de l'écran
+     (téléphone). */
+  width: max-content;
   max-width: calc(100vw - 32px);
   padding: 8px 16px;
   border-left: 4px solid var(--side);
@@ -5753,5 +5820,73 @@ polygon.hex.entry:hover {
 }
 @media (prefers-reduced-motion: reduce) {
   .hex-recon-target { animation: none; }
+}
+
+/* Écran tactile : boutons du zoom à la taille du doigt — sans molette, ce
+   sont eux qui zooment la carte. */
+@media (any-pointer: coarse) {
+  .zoom-ctl button {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+/* ─── Petit écran ────────────────────────────────────────────────────────────
+   Téléphone en portrait (largeur) ou à l'horizontale (hauteur) : la carte
+   d'abord. Titre sur une ligne — absent à l'horizontale —, piste des tours
+   (cf. TurnTracker.vue) et boutons sur une rangée chacun, qui défile à
+   l'horizontale ; panneau latéral élargi (cf. SidePanel.vue, même largeur).
+   Même requête dans ces composants. */
+@media (max-width: 760px), (max-height: 500px) {
+  /* À droite, la place des onglets du panneau latéral (36 px). */
+  .toolbar {
+    gap: 6px 12px;
+    padding: 6px 44px 0 12px;
+  }
+  .toolbar h1 {
+    width: 100%;
+    font-size: var(--fs-lg);
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .turn-tracker-block {
+    width: 100%;
+    min-width: 0;
+  }
+  .controls {
+    width: 100%;
+    flex-wrap: nowrap;
+    gap: 12px;
+    overflow-x: auto;
+    padding-bottom: 6px;
+    scrollbar-width: thin;
+  }
+  .controls > * {
+    flex: none;
+  }
+  .controls label {
+    white-space: nowrap;
+  }
+  /* Le zoom d'abord : au doigt, il n'y a pas de molette. */
+  .controls .zoom-ctl {
+    order: -1;
+  }
+  .map-canvas {
+    padding-right: calc(clamp(200px, 60vw, 300px) + 36px);
+  }
+  .hand-kept {
+    left: 50%;
+    width: max-content;
+    max-width: calc(100% - 24px);
+    padding: 6px 12px;
+    font-size: var(--fs-sm);
+  }
+}
+@media (max-height: 500px) {
+  .toolbar h1 {
+    display: none;
+  }
 }
 </style>

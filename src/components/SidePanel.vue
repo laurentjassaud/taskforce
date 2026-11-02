@@ -4,7 +4,7 @@
 // DOM/CSS/logique : l'onglet .dc-tab est imbriqué DANS .dc-content et
 // translate avec lui, seul un sliver reste visible/cliquable au bord de
 // l'écran quand le panneau est fermé). Piloté par la prop `tabs`.
-import { ref } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 
 const props = defineProps({
   // [{ key, label, wide?, tone?, lightTone? }] — `tone` : couleur CSS de
@@ -43,9 +43,59 @@ function toneOf(tone, light = false) {
 }
 
 const TAB_TOPS = [220, 346, 444, 560]
+// Petit écran (téléphone, même requête que le CSS ci-dessous) : onglets
+// régulièrement espacés de `COMPACT_STEP` à partir de `COMPACT_TOP` — leurs
+// libellés ne se chevauchent plus.
+const compactMedia = window.matchMedia('(max-width: 760px), (max-height: 500px)')
+const compact = ref(compactMedia.matches)
+const onCompactChange = (event) => { compact.value = event.matches }
+const COMPACT_TOP = 200
+const COMPACT_STEP = 150
+/** Hauteur (px) de l'onglet `tabIndex`, à sa place habituelle. */
+function deskTop(tabIndex) {
+  if (compact.value) return COMPACT_TOP + COMPACT_STEP * tabIndex
+  if (tabIndex < TAB_TOPS.length) return TAB_TOPS[tabIndex]
+  return TAB_TOPS[TAB_TOPS.length - 1] + 110 * (tabIndex - TAB_TOPS.length + 1)
+}
+// Marge (px) entre le bas de l'écran et le milieu du dernier onglet ; sur un
+// écran trop bas pour les poser à leur place (téléphone à l'horizontale),
+// les onglets se répartissent de `TAB_MARGIN` du haut à `TAB_MARGIN` du bas,
+// leur libellé abrégé à la place qu'ils y ont (cf. `tabRoom`).
+const TAB_MARGIN = 60
+const viewportHeight = ref(window.innerHeight)
+const onResize = () => { viewportHeight.value = window.innerHeight }
+onMounted(() => {
+  window.addEventListener('resize', onResize)
+  compactMedia.addEventListener('change', onCompactChange)
+})
+onUnmounted(() => {
+  window.removeEventListener('resize', onResize)
+  compactMedia.removeEventListener('change', onCompactChange)
+})
+/** Les onglets tiennent-ils à leur place habituelle ? */
+const fitsDesk = () => deskTop(props.tabs.length - 1) + TAB_MARGIN <= viewportHeight.value
 function tabTop(tabIndex) {
-  if (tabIndex < TAB_TOPS.length) return TAB_TOPS[tabIndex] + 'px'
-  return (TAB_TOPS[TAB_TOPS.length - 1] + 110 * (tabIndex - TAB_TOPS.length + 1)) + 'px'
+  const count = props.tabs.length
+  if (fitsDesk()) return deskTop(tabIndex) + 'px'
+  const span = Math.max(0, viewportHeight.value - 2 * TAB_MARGIN)
+  return (TAB_MARGIN + (count > 1 ? span * tabIndex / (count - 1) : 0)) + 'px'
+}
+/** Hauteur (px) laissée au libellé d'un onglet resserré (cf. `tabTop`) : il
+ *  s'abrège plutôt que de passer sous son voisin — `none` sinon. */
+function tabRoom() {
+  const count = props.tabs.length
+  if (count < 2 || fitsDesk()) return 'none'
+  const spacing = Math.max(0, viewportHeight.value - 2 * TAB_MARGIN) / (count - 1)
+  return Math.max(40, spacing - 24) + 'px'
+}
+
+/** Aperçu d'un onglet au survol, à la souris seulement : au doigt, le
+ *  survol simulé resterait accroché après l'appui. */
+function onEnter(key, event) {
+  if (event.pointerType === 'mouse') hoverKey.value = key
+}
+function onLeave(event) {
+  if (event.pointerType === 'mouse') hoverKey.value = null
 }
 
 function select(key) {
@@ -79,6 +129,7 @@ function rowVars(tab, tabIndex) {
     '--tone-hover': tone.hover,
     '--tone-label': tone.label,
     '--tab-top': tabTop(tabIndex),
+    '--tab-room': tabRoom(),
     '--content-w': tab.wide ? '30vw' : '22vw',
     '--content-x': isOpen ? '0%' : isPeeking ? `calc(100% - ${HOVER_PEEK}px)` : '100%',
     '--content-slide': isOpen ? '0px' : '16px',
@@ -97,7 +148,7 @@ function rowVars(tab, tabIndex) {
         <span class="dc-tab-label">{{ tab.label }}</span>
       </div>
 
-      <div class="dc-content" @mouseenter="hoverKey = tab.key" @mouseleave="hoverKey = null">
+      <div class="dc-content" @pointerenter="onEnter(tab.key, $event)" @pointerleave="onLeave">
         <button class="dc-tab" @click.stop="select(tab.key)">
           <span class="dc-tab-cap dc-tab-cap-top" aria-hidden="true">
             <svg viewBox="0 0 36 36" preserveAspectRatio="none" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -161,6 +212,7 @@ function rowVars(tab, tabIndex) {
   right: 0;
   width: var(--content-w, 22vw);
   height: 100vh;
+  height: 100dvh;
   overflow: visible;
   background: var(--tone);
   transform: translateX(var(--content-x, 100%));
@@ -289,5 +341,30 @@ function rowVars(tab, tabIndex) {
 
 .dc-close-btn:hover {
   background: var(--tone-hover);
+}
+
+/* Petit écran (téléphone, même requête que HexMap.vue) : 22vw ne laisseraient
+   rien au contenu — le panneau s'élargit, en laissant voir la carte à sa
+   gauche pour y glisser les pions (même largeur que la marge de la carte,
+   cf. HexMap.vue, `.map-canvas`) ; marges resserrées. */
+@media (max-width: 760px), (max-height: 500px) {
+  .dc-content {
+    width: clamp(200px, 60vw, 300px);
+  }
+  .dc-content-inner {
+    padding: 16px 14px 16px 20px;
+    gap: 10px;
+  }
+  .dc-title {
+    font-size: var(--fs-lg);
+  }
+  .dc-tab-label {
+    font-size: var(--fs-xs);
+    letter-spacing: 0.4px;
+    /* Onglets resserrés (cf. `tabRoom`) : libellé abrégé. */
+    max-height: var(--tab-room, none);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 </style>

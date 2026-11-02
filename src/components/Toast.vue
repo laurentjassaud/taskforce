@@ -40,6 +40,9 @@ onUnmounted(() => clearTimeout(timer))
   bottom: 24px;
   transform: translateX(-50%);
   z-index: var(--z-overlay);
+  /* Sa largeur à lui : à `left: 50%`, il n'aurait que la moitié de l'écran
+     (téléphone). */
+  width: max-content;
   max-width: calc(100vw - 32px);
   pointer-events: none;
 }

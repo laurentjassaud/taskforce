@@ -644,9 +644,9 @@ export default {
     map: {
       title: 'The map',
       lead: 'In the middle, the map and its counters.',
-      zoom: { term: 'Zoom', text: 'Mouse wheel, or the − / + buttons at the top right.' },
-      pan: { term: 'Scroll', text: 'Hold the right mouse button and drag to scroll the map.' },
-      stack: { term: 'Stacks', text: 'Hover a stacked counter to see every counter in the hex at full size.' },
+      zoom: { term: 'Zoom', text: 'Mouse wheel, or the − / + buttons of the toolbar.' },
+      pan: { term: 'Scroll', text: 'Hold the right mouse button and drag to scroll the map — with a finger, just drag it.' },
+      stack: { term: 'Stacks', text: 'Hover a stacked counter (with a finger: tap it) to see every counter in the hex at full size.' },
     },
     units: {
       title: 'Playing your units',
@@ -654,7 +654,7 @@ export default {
       select: { term: 'Moving a unit', text: 'Click one of your units to select it, then click the destination hex.' },
       highlight: { term: 'Highlighted hexes', text: 'Hexes reachable with the remaining movement points are highlighted. The same goes for the entry hexes of a selected reinforcement.' },
       drag: { term: 'Moving a counter', text: 'Drag and drop a counter on the map, or from the reinforcements panel. No rule is checked: applying them is up to you.' },
-      menu: { term: 'Counter menu', text: 'Right-click a counter to put it back in the reinforcements, eliminate it, or cancel its move.' },
+      menu: { term: 'Counter menu', text: 'Right-click a counter (with a finger: long-press it) to put it back in the reinforcements, eliminate it, or cancel its move.' },
       undo: { term: 'Undo', text: 'Cancels the last move during the Movement phase.' },
     },
     panel: {

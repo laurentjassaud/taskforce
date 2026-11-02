@@ -36,7 +36,7 @@
 //    suivant.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { mt } from '../i18n/index.js'
 import { turnInfoOf, sideOfStep, sidesOfTurn, periodOf, setupSteps, setupSidesOf, turnOfStep, slotOfStep, totalStepsOf } from '../lib/turnTrack.js'
 
@@ -143,6 +143,24 @@ watch(
   { immediate: true },
 )
 
+// Petit écran : la piste défile à l'horizontale (cf. le CSS) — la case du
+// tour en cours y reste au milieu, à chaque pas comme à chaque rotation.
+const trackRef = ref(null)
+function revealActiveTurn() {
+  const track = trackRef.value
+  const cell = track?.querySelector('.tt-cell.active')
+  if (!cell || track.scrollWidth <= track.clientWidth) return
+  const trackBox = track.getBoundingClientRect()
+  const cellBox = cell.getBoundingClientRect()
+  track.scrollLeft += cellBox.left + cellBox.width / 2 - (trackBox.left + trackBox.width / 2)
+}
+watch(currentStep, () => nextTick(revealActiveTurn))
+onMounted(() => {
+  nextTick(revealActiveTurn)
+  window.addEventListener('resize', revealActiveTurn)
+})
+onUnmounted(() => window.removeEventListener('resize', revealActiveTurn))
+
 function nextTurn() {
   if (!props.config || isLastStep.value || props.disabled) return
   currentStep.value += 1
@@ -222,7 +240,7 @@ const conditionRows = computed(() => {
   <div v-if="config" class="turn-tracker">
     <div class="tt-row">
       <!-- Piste détaillée : bandeaux de périodes, heure et initiative par tour. -->
-      <div v-if="detailed" class="tt-track tt-track-detailed">
+      <div v-if="detailed" ref="trackRef" class="tt-track tt-track-detailed">
         <!-- Étape(s) de mise en place (tour 0), avant le tour 1 : une par camp. -->
         <div v-if="config.setup" class="tt-period setup">
           <span class="tt-period-label">{{ mt(config.setup.label) }}</span>
@@ -246,7 +264,7 @@ const conditionRows = computed(() => {
           </div>
         </div>
       </div>
-      <div v-else class="tt-track">
+      <div v-else ref="trackRef" class="tt-track">
         <span v-if="config.setup" class="tt-cell" :class="{ active: isSetupStep }" :title="mt(config.setup.label)">0</span>
         <span v-for="turnNumber in config.turns" :key="turnNumber" class="tt-cell" :class="{ active: turnNumber === currentTurn }">
           {{ turnNumber }}
@@ -506,5 +524,46 @@ const conditionRows = computed(() => {
 
 .tt-next-label {
   font-size: var(--fs-xs);
+}
+
+/* Petit écran (téléphone, même requête que HexMap.vue) : chaque rangée —
+   piste, conditions, phases — tient sur une ligne et défile à
+   l'horizontale, la case du tour en cours en vue (cf. `revealActiveTurn`) ;
+   à l'horizontale, les conditions du tour (aussi dans l'infobulle de
+   chaque case) laissent leur place à la carte. */
+@media (max-width: 760px), (max-height: 500px) {
+  .turn-tracker {
+    min-width: 0;
+    padding: 4px 6px;
+  }
+  .tt-row {
+    min-width: 0;
+    gap: 8px;
+  }
+  .tt-track,
+  .tt-track-detailed,
+  .tt-conditions,
+  .tt-phases {
+    flex-wrap: nowrap;
+    min-width: 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+  .tt-track {
+    flex: 1 1 auto;
+  }
+  .tt-period,
+  .tt-condition,
+  .tt-phase,
+  .tt-marker,
+  .tt-next {
+    flex: none;
+  }
+}
+@media (max-height: 500px) {
+  .tt-conditions {
+    display: none;
+  }
 }
 </style>

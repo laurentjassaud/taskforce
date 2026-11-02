@@ -54,7 +54,25 @@ function onDragStart(counter, ev) {
   if (!isAvailable(counter)) { ev.preventDefault(); return }
   emit('dragstart', counter.id, ev)
 }
+// Au doigt (ou au stylet), pas de glisser natif fiable : HexMap.vue suit le
+// pointeur lui-même (cf. onCounterDragStart) ; la souris garde le glisser
+// natif ci-dessus. Le clic qui suit un vrai glisser ne sélectionne rien.
+const DRAG_SLOP_PX = 8
+let press = null // { x, y } — appui au doigt en cours
+let dragged = false
+function onPointerDown(counter, ev) {
+  if (ev.pointerType === 'mouse' || !props.draggable || !isAvailable(counter)) return
+  press = { x: ev.clientX, y: ev.clientY }
+  dragged = false
+  window.addEventListener('pointerup', onPointerUp, { once: true })
+  emit('dragstart', counter.id, ev)
+}
+function onPointerUp(ev) {
+  dragged = !!press && Math.hypot(ev.clientX - press.x, ev.clientY - press.y) > DRAG_SLOP_PX
+  press = null
+}
 function onSelect(counter) {
+  if (dragged) { dragged = false; return }
   if (!isAvailable(counter)) return
   emit('select', counter.id)
 }
@@ -83,7 +101,7 @@ const groups = computed(() => {
           <img :src="counter.src" :alt="counter.name" width="48" height="48" :draggable="draggable && isAvailable(counter)"
             :class="{ 'rf-selected': String(counter.id) === String(selectedId), 'rf-unavailable': !isAvailable(counter) }"
             :title="unavailableReason(counter)"
-            @dragstart="onDragStart(counter, $event)" @click="onSelect(counter)" />
+            @dragstart="onDragStart(counter, $event)" @pointerdown="onPointerDown(counter, $event)" @click="onSelect(counter)" />
           <!-- Indication d'hex : pure information, pas de drag & drop (seule
                l'image ci-dessus déclenche dragstart/select). -->
           <!-- Pion en nombre illimité (`multiple`) : il reste dans le panneau
@@ -140,6 +158,14 @@ const groups = computed(() => {
 .rf-piece img.rf-unavailable {
   opacity: 0.4;
   cursor: not-allowed;
+}
+/* Pion à glisser : au doigt, il suit le doigt au lieu de faire défiler le
+   panneau (cf. `onPointerDown`), sans menu de l'image à l'appui long. */
+.rf-piece img[draggable='true'] {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .rf-hex.rf-unlimited {
   font-size: var(--fs-md);

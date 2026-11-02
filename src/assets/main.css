@@ -8,6 +8,21 @@
   font-weight: normal;
 }
 
+/* Mobile : pas d'agrandissement automatique du texte à l'horizontale (iOS),
+   et un toucher sur un bouton clique tout de suite, sans attendre un
+   éventuel double-tap de zoom. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+button,
+a,
+label,
+[role='button'] {
+  touch-action: manipulation;
+}
+
 body {
   min-height: 100vh;
   color: var(--c-ink);

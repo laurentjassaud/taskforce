@@ -7,7 +7,7 @@
 // deux événements bruts (`select`, `dragstart`) que le parent interprète.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { computed } from 'vue'
+import { computed, onUnmounted } from 'vue'
 
 const props = defineProps({
   id: { type: [String, Number], required: true },
@@ -52,7 +52,9 @@ const props = defineProps({
 })
 
 // `hover`/`unhover` : entrée/sortie de la souris sur l'image — cf.
-// HexMap.vue::onCounterHover (fenêtre de survol d'une pile).
+// HexMap.vue::onCounterHover (fenêtre de survol d'une pile). Au doigt, pas
+// de survol : un appui bref la montre (cf. `onPressUp`), et un appui long
+// ouvre le menu du pion, comme le clic droit (cf. `openMenuByPress`).
 const emit = defineEmits(['select', 'hex-click', 'dragstart', 'contextmenu', 'hover', 'unhover'])
 
 /** Centre pixel du pion — même formule que HexMap.vue (grille flat-top, offset odd-q) — plus le décalage d'empilement. */
@@ -69,26 +71,96 @@ const center = computed(() => {
 const counterSizePx = computed(() => props.calibration.rowStep * props.size)
 
 function onClick() {
+  // Le clic qui suit un appui long (menu ouvert) ne sélectionne rien.
+  if (pressOpenedMenu) {
+    pressOpenedMenu = false
+    return
+  }
   emit(props.selectable ? 'select' : 'hex-click', props.id)
 }
 
-/** Démarre le glisser au clic gauche — cf. HexMap.vue::onCounterDragStart :
- *  le DnD natif HTML5 (`draggable`/`dragstart`) ne se déclenche pas de façon
- *  fiable sur une <image> SVG, donc on suit la souris nous-mêmes plutôt que
- *  de compter sur l'événement natif. */
-function onMouseDown(ev) {
+/** Démarre le glisser au bouton gauche ou au doigt — cf. HexMap.vue::
+ *  onCounterDragStart : le DnD natif HTML5 (`draggable`/`dragstart`) ne se
+ *  déclenche pas de façon fiable sur une <image> SVG, donc on suit le
+ *  pointeur nous-mêmes plutôt que de compter sur l'événement natif. */
+function onPointerDown(ev) {
   if (ev.button !== 0) return
-  ev.preventDefault()
+  pressOpenedMenu = false
+  // À la souris seulement : au doigt, annuler l'appui peut coûter le clic
+  // (Safari iOS) — la sélection de texte y est coupée par le CSS.
+  if (ev.pointerType === 'mouse') ev.preventDefault()
   emit('dragstart', props.id, ev)
+  if (ev.pointerType !== 'mouse') startPress(ev)
 }
+
+/** Survol à la souris seulement : au doigt, une fenêtre ouverte à l'entrée
+ *  du pointeur ferait avaler le clic par Safari iOS. */
+function onPointerEnter(ev) {
+  if (ev.pointerType === 'mouse') emit('hover', props.id, ev)
+}
+function onPointerLeave(ev) {
+  if (ev.pointerType === 'mouse') emit('unhover', props.id)
+}
+
+// --- Appui au doigt : bref, il montre la fenêtre de survol ; long
+// (`LONG_PRESS_MS` sans bouger de plus de `PRESS_SLOP_PX`), il ouvre le menu
+// du pion — Safari iOS n'émet pas `contextmenu`.
+const LONG_PRESS_MS = 500
+const PRESS_SLOP_PX = 8
+let press = null // { x, y, target, timer, moved, menu } — appui en cours
+let pressOpenedMenu = false
+
+function startPress(ev) {
+  endPress()
+  press = { x: ev.clientX, y: ev.clientY, target: ev.currentTarget, moved: false, menu: false,
+    timer: setTimeout(openMenuByPress, LONG_PRESS_MS) }
+  window.addEventListener('pointermove', onPressMove)
+  window.addEventListener('pointerup', onPressUp)
+  window.addEventListener('pointercancel', endPress)
+}
+function onPressMove(ev) {
+  if (!press || Math.hypot(ev.clientX - press.x, ev.clientY - press.y) <= PRESS_SLOP_PX) return
+  press.moved = true
+  clearTimeout(press.timer)
+}
+function onPressUp() {
+  const tap = press && !press.moved && !press.menu ? press : null
+  endPress()
+  if (tap) emit('hover', props.id, { target: tap.target })
+}
+function endPress() {
+  if (press) clearTimeout(press.timer)
+  press = null
+  window.removeEventListener('pointermove', onPressMove)
+  window.removeEventListener('pointerup', onPressUp)
+  window.removeEventListener('pointercancel', endPress)
+}
+function openMenuByPress() {
+  if (!press || press.menu) return
+  press.menu = true
+  pressOpenedMenu = true
+  emit('contextmenu', props.id, { clientX: press.x, clientY: press.y, preventDefault() {} })
+}
+/** Clic droit — ou appui long qu'Android signale lui-même : un seul menu
+ *  par appui (cf. `openMenuByPress`). */
+function onContextMenu(ev) {
+  if (press?.menu) return
+  if (press) {
+    clearTimeout(press.timer)
+    press.menu = true
+    pressOpenedMenu = true
+  }
+  emit('contextmenu', props.id, ev)
+}
+onUnmounted(endPress)
 </script>
 
 <template>
   <g class="counter" :class="{ selected }">
     <image :href="src" :x="center.x - counterSizePx / 2" :y="center.y - counterSizePx / 2" :width="counterSizePx" :height="counterSizePx" class="counter-img"
-      @mousedown="onMouseDown" @click.stop="onClick"
-      @contextmenu.prevent.stop="emit('contextmenu', id, $event)"
-      @mouseenter="emit('hover', id, $event)" @mouseleave="emit('unhover', id)" />
+      @pointerdown="onPointerDown" @click.stop="onClick"
+      @contextmenu.prevent.stop="onContextMenu"
+      @pointerenter="onPointerEnter" @pointerleave="onPointerLeave" />
     <rect v-if="scouted" class="counter-scouted-ring" :x="center.x - counterSizePx / 2 - 2" :y="center.y - counterSizePx / 2 - 2" :width="counterSizePx + 4"
       :height="counterSizePx + 4" rx="5" ry="5" />
     <rect v-if="selected" class="counter-ring" :x="center.x - counterSizePx / 2 - 3" :y="center.y - counterSizePx / 2 - 3" :width="counterSizePx + 6"
@@ -107,7 +179,10 @@ function onMouseDown(ev) {
 .counter-img {
   cursor: pointer;
   user-select: none;
+  -webkit-user-select: none;
   -webkit-user-drag: none;
+  /* Appui long au doigt : le menu du pion, pas celui de l'image (iOS). */
+  -webkit-touch-callout: none;
 }
 
 .counter-ring {
