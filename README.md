@@ -57,8 +57,8 @@ mode de jeu, avec la case « Jouer en ligne » pour deux joueurs) — cf.
   carte jusqu'à la nuit suivante, et le mouvement peut continuer ; le
   contact est réciproque, signalé à l'adversaire au début de son tour
   suivant (entrée `contact` du journal) — et Reconnaissance : le joueur
-  actif désigne au clic ses hex de reco (`duel.recon` du scénario : 2 par
-  porte-avions japonais, 3 par porte-avions américain sur la carte, à 8 hex
+  actif désigne au clic ses hex de reco (`duel.recon` du scénario : 1 par
+  porte-avions japonais, 2 par porte-avions américain sur la carte, à 8 hex
   ou moins de l'un d'eux), chacun couvrant une zone de 7 hex (lui et ses 6
   voisins) ; « Décollage » tire aussitôt un chit par zone
   (avec remise) : Detected! pose un pion « Sighted » conforme sur chaque

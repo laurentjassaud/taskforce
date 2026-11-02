@@ -17,8 +17,8 @@
 //     Américains 2 — cf. HexMap.vue::canPlaceNow, server/src/duel.js::
 //     allowsMove).
 //  2. Hex de reco. Pendant sa phase de Reconnaissance, chaque porte-avions
-//     du camp actif désigne jusqu'à `zones[camp]` hex de reco (Japonais 2,
-//     Américains 3 : 3 × 2 et 2 × 3 hex au plus), chacun à `range` (8) hex
+//     du camp actif désigne jusqu'à `zones[camp]` hex de reco (Japonais 1,
+//     Américains 2 : 3 × 1 et 2 × 2 hex au plus), chacun à `range` (8) hex
 //     ou moins de lui (cf. `reconFits`).
 //  3. Zone. Un hex de reco explore une zone de 7 hex : lui et ses 6 voisins
 //     sur la carte (cf. `reconZone`).
