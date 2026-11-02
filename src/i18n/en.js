@@ -379,6 +379,20 @@ export default {
     contactSuffered: 'During the enemy turn, {enemy} came into contact with your {units} in {hex}. It stays on your map until the next night.',
     scoutedTitle: 'Enemy reconnaissance',
     scoutedSuffered: 'During the enemy turn, enemy reconnaissance planes flew over your {units}, outlined in yellow on the map.',
+    shownTitle: 'Enemy task force on the map',
+    shownToast: 'The {side} put their {unit} on the map in {hex}.',
+    shownSuffered: 'The {side} put their {unit} on the map in {hex}. It stays on your map until the next night.',
+  },
+
+  // End-of-movement pauses with two players (cf. HexMap.vue, `duelHalt`).
+  duelHalt: {
+    combatTitle: 'Naval combat',
+    raidsTitle: 'Air raids',
+    combat: 'A naval combat takes place in hex {hexes}. | A naval combat takes place in hexes {hexes}.',
+    raids: 'You may carry out raids.',
+    continue: 'Continue',
+    ready: '{side}: ready',
+    waiting: '{side}: waiting…',
   },
 
   duelRecon: {
@@ -458,6 +472,7 @@ export default {
     reconReport: 'Reconnaissance report',
     airStrike: 'Air strike',
     putBack: 'Put the counter back',
+    showOnMap: 'Put on the map',
     eliminate: 'Eliminated',
     cancelMove: 'Cancel the move',
     restack: 'Change the stacking order',
@@ -469,7 +484,7 @@ export default {
   },
 
   stack: {
-    title: 'Hex {hex} — {n} counters',
+    title: 'Hex {hex} — {n} counter | Hex {hex} — {n} counters',
     placed: 'Turn {turn}',
     placedAt: 'Turn {turn} · {time}',
     partiallyDetected: 'Fleet partially detected',
@@ -513,6 +528,10 @@ export default {
     duelContact: 'Contact: {unit} in contact with {enemies} in {hex}',
     duelScouted: 'Enemy reconnaissance ({side}): your {units} was overflown. | Enemy reconnaissance ({side}): your {units} were overflown.',
     duelReconChits: 'Chits drawn: {chits}',
+    duelCombat: 'Naval combat in {hexes}',
+    duelRaids: 'Air raids possible',
+    duelReady: '{side}: “Continue”',
+    duelShown: '{unit} ({side}) put on the map in {hex}',
     duelRecon: 'Reconnaissance ({side}) over {hexes}: no sighting | Reconnaissance ({side}) over {hexes}: 1 sighting | Reconnaissance ({side}) over {hexes}: {n} sightings',
     planeState: 'Aircraft {plane}: {state}',
     dummyReinforce: 'Night: {n} Japanese TF undetected joins the map in {hexes} | Night: {n} Japanese TF undetected join the map in {hexes}',

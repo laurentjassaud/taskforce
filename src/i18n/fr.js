@@ -381,6 +381,20 @@ export default {
     contactSuffered: "Pendant le tour adverse, {enemy} est venue au contact de votre {units} en {hex}. Elle reste sur votre carte jusqu'à la prochaine nuit.",
     scoutedTitle: 'Reconnaissance ennemie',
     scoutedSuffered: 'Pendant le tour adverse, des avions de reconnaissance ennemis ont survolé votre {units}, bordée de jaune sur la carte. | Pendant le tour adverse, des avions de reconnaissance ennemis ont survolé vos {units}, bordées de jaune sur la carte.',
+    shownTitle: 'Task force ennemie sur la carte',
+    shownToast: 'Les {side} mettent leur {unit} sur la carte en {hex}.',
+    shownSuffered: "Les {side} ont mis leur {unit} sur la carte en {hex}. Elle reste sur votre carte jusqu'à la prochaine nuit.",
+  },
+
+  // Pauses de fin de Mouvement à deux joueurs (cf. HexMap.vue, `duelHalt`).
+  duelHalt: {
+    combatTitle: 'Combat naval',
+    raidsTitle: 'Raids aériens',
+    combat: 'Un combat naval se déroule dans l’hex {hexes}. | Un combat naval se déroule dans les hex {hexes}.',
+    raids: 'Vous pouvez effectuer des raids.',
+    continue: 'Continuer',
+    ready: '{side} : prêts',
+    waiting: '{side} : en attente…',
   },
 
   duelRecon: {
@@ -460,6 +474,7 @@ export default {
     reconReport: 'Rapport de reconnaissance',
     airStrike: 'Attaque aérienne',
     putBack: 'Replacer le pion',
+    showOnMap: 'Mettre sur la carte',
     eliminate: 'Éliminé',
     cancelMove: 'Annuler le mouvement',
     restack: "Changer l'ordre de l'empilement",
@@ -471,7 +486,7 @@ export default {
   },
 
   stack: {
-    title: 'Hex {hex} — {n} pions',
+    title: 'Hex {hex} — {n} pion | Hex {hex} — {n} pions',
     placed: 'Tour {turn}',
     placedAt: 'Tour {turn} · {time}',
     partiallyDetected: 'Flotte partiellement détectée',
@@ -515,6 +530,10 @@ export default {
     duelContact: 'Contact : {unit} au contact de {enemies} en {hex}',
     duelScouted: 'Reconnaissance ennemie ({side}) : votre {units} a été survolée. | Reconnaissance ennemie ({side}) : vos {units} ont été survolées.',
     duelReconChits: 'Chits tirés : {chits}',
+    duelCombat: 'Combat naval en {hexes}',
+    duelRaids: 'Raids aériens possibles',
+    duelReady: '{side} : « Continuer »',
+    duelShown: '{unit} ({side}) mise sur la carte en {hex}',
     duelRecon: 'Reconnaissance ({side}) sur {hexes} : aucun repérage | Reconnaissance ({side}) sur {hexes} : 1 repérage | Reconnaissance ({side}) sur {hexes} : {n} repérages',
     planeState: 'Avion {plane} : {state}',
     dummyReinforce: 'Nuit : {n} TF undetected japonaise rejoint la carte en {hexes} | Nuit : {n} TF undetected japonaises rejoignent la carte en {hexes}',

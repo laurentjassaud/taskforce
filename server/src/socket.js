@@ -1,4 +1,4 @@
-import { RoomError, getGame, joinGame, recordMove, advanceTurn, recordPhase, recordConcession, appendJournal, removeJournal, recordDeployment, isPlayersTurn, mayLog, setPlayerConnectionBySocket, toPublic, journalFor, refereeMove, recordRecon } from './rooms.js'
+import { RoomError, getGame, joinGame, recordMove, advanceTurn, recordPhase, recordConcession, appendJournal, removeJournal, recordDeployment, isPlayersTurn, mayLog, setPlayerConnectionBySocket, toPublic, journalFor, refereeMove, recordRecon, recordReady, recordShow } from './rooms.js'
 import { findGame, saveFor } from './persistence.js'
 
 // Salons Socket.IO : toute la partie, et chaque camp à part — ce qu'un camp
@@ -97,10 +97,15 @@ export function registerSocketHandlers(io) {
     socket.on('game:turn', ({ gameId } = {}) => {
       if (!hasTurn(gameId)) return
       try {
-        const game = advanceTurn(gameId)
+        const { game, entries } = advanceTurn(gameId)
+        // Pause de fin de Mouvement (double aveugle arbitré, cf. duel.js::
+        // pauseAfter) : annoncée AVANT le nouveau pas, pour que le joueur
+        // qui reçoit la main la connaisse déjà en le recevant.
+        for (const entry of entries) io.to(gameRoom(gameId)).emit('game:log', { entry })
         io.to(gameRoom(gameId)).emit('game:turn', { turnStep: game.turnStep })
       } catch {
-        // Partie pas encore lancée ou déjà supprimée : on ignore silencieusement.
+        // Partie pas encore lancée ou déjà supprimée, pause en cours : on
+        // ignore silencieusement.
       }
     })
 
@@ -183,6 +188,33 @@ export function registerSocketHandlers(io) {
         const { searcher, target } = recordRecon(gameId, ownSide(), { step, centers })
         io.to(roomOfEntry(gameId, searcher)).emit('game:log', { entry: searcher })
         io.to(roomOfEntry(gameId, target)).emit('game:log', { entry: target })
+        ack?.({ ok: true })
+      } catch (err) {
+        ack?.({ ok: false, error: err instanceof RoomError ? err.code : 'unknown-error' })
+      }
+    })
+
+    // --- Pauses de fin de Mouvement en double aveugle arbitré (cf. rooms.js::
+    // recordReady) : chaque joueur clique « Continuer », même hors de son
+    // tour ; l'entrée `duelReady` part aux deux camps.
+    socket.on('game:ready', ({ gameId, step, kind } = {}, ack) => {
+      if (socket.data.gameId !== gameId) return ack?.({ ok: false, error: 'not-found' })
+      try {
+        const entry = recordReady(gameId, ownSide(), { step, kind })
+        io.to(gameRoom(gameId)).emit('game:log', { entry })
+        ack?.({ ok: true })
+      } catch (err) {
+        ack?.({ ok: false, error: err instanceof RoomError ? err.code : 'unknown-error' })
+      }
+    })
+
+    // --- « Mettre sur la carte » (cf. rooms.js::recordShow, duel.js::show) :
+    // une task force montrée à l'adversaire, à tout moment.
+    socket.on('game:show', ({ gameId, counterId } = {}, ack) => {
+      if (socket.data.gameId !== gameId) return ack?.({ ok: false, error: 'not-found' })
+      try {
+        const entry = recordShow(gameId, ownSide(), { counterId })
+        io.to(gameRoom(gameId)).emit('game:log', { entry })
         ack?.({ ok: true })
       } catch (err) {
         ack?.({ ok: false, error: err instanceof RoomError ? err.code : 'unknown-error' })

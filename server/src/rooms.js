@@ -135,11 +135,12 @@ export function createGame({ moduleId, scenarioId, variants, settings, maxPlayer
     // qui (re)joint la partie, pour qu'il la reconstitue.
     journal: [],
     journalBytes: 0, // taille JSON cumulée de `journal` (cf. MAX_JOURNAL_BYTES)
-    // Double aveugle arbitré (cf. duel.js) : l'arbitre, et ce que chaque camp
-    // a découvert de l'autre. Chaque entrée du journal porte alors à qui elle
-    // se montre (`visibleTo` : un camp, ou `null` pour tous).
+    // Double aveugle arbitré (cf. duel.js) : l'arbitre, ce que chaque camp
+    // a découvert de l'autre, et la pause de fin de Mouvement en cours (cf.
+    // `advanceTurn`, `recordReady`). Chaque entrée du journal porte alors à
+    // qui elle se montre (`visibleTo` : un camp, ou `null` pour tous).
     referee,
-    duel: referee ? { seen: {}, reconSteps: new Set() } : null,
+    duel: referee ? { seen: {}, reconSteps: new Set(), halt: null } : null,
   }
   games.set(id, game)
   return game
@@ -180,7 +181,7 @@ export function serializeGame(game) {
     phase: game.phase,
     loser: game.loser,
     journal: game.journal,
-    duel: game.duel ? { seen: game.duel.seen, reconSteps: [...game.duel.reconSteps] } : null,
+    duel: game.duel ? { seen: game.duel.seen, reconSteps: [...game.duel.reconSteps], halt: game.duel.halt ?? null } : null,
   }
 }
 
@@ -216,7 +217,7 @@ export function adoptGame(snapshot, referee = null) {
     journal,
     journalBytes: journal.reduce((sum, entry) => sum + JSON.stringify(entry).length, 0),
     referee,
-    duel: snapshot.duel ? { seen: snapshot.duel.seen ?? {}, reconSteps: new Set(snapshot.duel.reconSteps ?? []) } : null,
+    duel: snapshot.duel ? { seen: snapshot.duel.seen ?? {}, reconSteps: new Set(snapshot.duel.reconSteps ?? []), halt: snapshot.duel.halt ?? null } : null,
   }
   games.set(game.id, game)
   return game
@@ -356,23 +357,38 @@ export function recordMove(id, { counterId, col, row }, side) {
   if (!validId || !validCell) throw new RoomError('bad-move')
   if (game.referee && (game.referee.ownerOf(counterId) !== side || !game.referee.onMap(col, row)
     || !game.referee.allowsMove(game, String(counterId)))) throw new RoomError('bad-move')
+  if (game.duel?.halt) throw new RoomError('halted')
   game.boardState.set(String(counterId), { col, row })
   touch(game)
   return game
 }
 
+/** Pas suivant de la piste. Renvoie `{ game, entries }` — `entries` : en
+ *  double aveugle arbitré, l'entrée `duelHalt` de la pause qui s'ouvre à la
+ *  fin des Mouvements (cf. duel.js::pauseAfter), à diffuser AVANT le
+ *  nouveau pas ; vide sinon. */
 export function advanceTurn(id) {
   const game = games.get(id)
   if (!game) throw new RoomError('not-found')
   if (game.status !== 'started') throw new RoomError('not-started')
   if (game.loser) throw new RoomError('game-over')
+  if (game.duel?.halt) throw new RoomError('halted')
   // Le serveur ne connaît pas la longueur de la piste (données du module,
   // chargées seulement côté client) : il incrémente sans borne, chaque
   // client s'arrête déjà lui-même en fin de piste avant d'émettre.
   game.turnStep += 1
   game.phase = null
-  touch(game)
-  return game
+  const halt = game.referee?.pauseAfter(game, game.turnStep - 1)
+  if (!halt) {
+    touch(game)
+    return { game, entries: [] }
+  }
+  // Rien ne bouge plus tant que chaque camp n'a pas levé chaque pause (cf.
+  // `recordReady`).
+  game.duel.halt = { step: halt.step, track: halt.track, items: halt.items.map((item) => ({ kind: item.kind, ready: [] })) }
+  const entry = serverEntry('duelHalt', halt)
+  pushJournal(game, [entry])
+  return { game, entries: [entry] }
 }
 
 /** Changement de phase SANS changement de pas (phase suivante du même camp).
@@ -387,6 +403,7 @@ export function recordPhase(id, { phase, step }) {
   // (cf. src/lib/rules.js::CUSTOM_PHASE_BASE).
   if (!Number.isInteger(phase) || phase < -2 || phase > 31) throw new RoomError('bad-phase')
   if (step !== game.turnStep) throw new RoomError('stale-step')
+  if (game.duel?.halt) throw new RoomError('halted')
   game.phase = phase
   touch(game)
   return game
@@ -428,7 +445,7 @@ function pushJournal(game, entries) {
 // reconnaissance, eux, ne s'écrivent que par l'arbitre (cf. `refereeMove`,
 // `recordRecon`).
 const PUBLIC_KINDS = new Set(['setup', 'turn', 'phase', 'gameover'])
-const REFEREE_KINDS = new Set(['contact', 'duelRecon'])
+const REFEREE_KINDS = new Set(['contact', 'duelRecon', 'duelHalt', 'duelReady', 'duelShown'])
 // Fuseau de l'heure des entrées écrites par le serveur.
 const TIME_ZONE = 'Europe/Paris'
 
@@ -498,10 +515,43 @@ export function recordRecon(id, side, request) {
   const game = startedGame(id)
   if (game.loser) throw new RoomError('game-over')
   if (!game.referee) throw new RoomError('bad-recon')
+  if (game.duel.halt) throw new RoomError('halted')
   const recon = game.referee.recon(game, side, request)
   const entries = { searcher: serverEntry('duelRecon', recon.searcher, side), target: serverEntry('duelRecon', recon.target, recon.targetSide) }
   pushJournal(game, [entries.searcher, entries.target])
   return entries
+}
+
+/** Double aveugle arbitré : le camp `side` a cliqué « Continuer » sur la
+ *  pause `kind` du pas `step` (cf. `advanceTurn`) — celle qui attend encore
+ *  quelqu'un, la première. Quand tous les camps l'ont fait pour chaque
+ *  pause, la partie reprend. Renvoie l'entrée `duelReady` inscrite au
+ *  journal, pour tous. */
+export function recordReady(id, side, { step, kind } = {}) {
+  const game = startedGame(id)
+  if (game.loser) throw new RoomError('game-over')
+  const halt = game.duel?.halt
+  const done = (item) => game.referee.sides.every((other) => item.ready.includes(other))
+  const item = halt?.step === step ? halt.items.find((candidate) => !done(candidate)) : null
+  if (!item || item.kind !== kind || !game.referee.sides.includes(side) || item.ready.includes(side)) throw new RoomError('bad-ready')
+  item.ready.push(side)
+  if (halt.items.every(done)) game.duel.halt = null
+  const entry = serverEntry('duelReady', { step, kind, side, track: halt.track })
+  pushJournal(game, [entry])
+  return entry
+}
+
+/** Double aveugle arbitré : le camp `side` met sa task force `counterId`
+ *  sur la carte de l'adversaire (cf. duel.js::show) — à tout moment, même
+ *  hors de son tour. Renvoie l'entrée `duelShown` inscrite au journal, pour
+ *  tous. */
+export function recordShow(id, side, { counterId } = {}) {
+  const game = startedGame(id)
+  if (game.loser) throw new RoomError('game-over')
+  if (!game.referee) throw new RoomError('bad-show')
+  const entry = serverEntry('duelShown', game.referee.show(game, side, counterId))
+  pushJournal(game, [entry])
+  return entry
 }
 
 /** Déploiement initial (et, optionnellement, entrée `turn` du tour de

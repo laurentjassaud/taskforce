@@ -259,6 +259,11 @@ function onRecon({ step, centers }) {
     if (!ack?.ok) hexMapRef.value?.reconRefused()
   })
 }
+// Double aveugle arbitré, même hors de son tour : « Continuer » sur une
+// pause de fin de Mouvement, et « Mettre sur la carte » — l'entrée du
+// journal qui en résulte revient par `game:log`.
+const onReady = ({ step, kind }) => emitGame('game:ready', { step, kind })
+const onShow = ({ counterId }) => emitGame('game:show', { counterId })
 // Déploiement initial (et tour de départ) proposés par le plateau : ceux que
 // le serveur retient (les premiers proposés par l'un des joueurs) sont
 // appliqués ici.
@@ -344,6 +349,8 @@ onUnmounted(() => {
       @unlog="onLocalUnlog"
       @deploy="onDeploy"
       @recon="onRecon"
+      @ready="onReady"
+      @show="onShow"
       @restart-with="onRestartWith"
     />
   </div>

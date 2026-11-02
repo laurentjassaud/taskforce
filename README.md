@@ -64,19 +64,35 @@ mode de jeu, avec la case « Jouer en ligne » pour deux joueurs) — cf.
   (avec remise) : Detected! pose un pion « Sighted » conforme sur chaque
   task force ennemie de la zone, Misdirect le pion inverse (porte-avions ↔
   flotte) — ou, dans une zone vide, un leurre porte-avions ou flotte à pile
-  ou face sur l'un de ses hex —, Contact Lost rien. Ces pions, sur la seule
-  carte du joueur, ne suivent pas les task forces et tombent à la phase de
-  Mouvement suivante ; chaque repérage, vrai ou faux, laisse sur l'hex un
-  triangle de la couleur du camp vu, pour toute la partie, dont la bulle
-  d'aide résume ce qu'on y a vu et à quel tour (entrée `duelRecon` du
+  ou face sur l'un de ses hex —, Contact Lost rien. Les avions rentrés, le
+  panneau se referme et un message dit combien de pions ils ont posés. Ces
+  pions, sur la seule carte du joueur, ne suivent pas les task forces et
+  restent jusqu'aux raids du tour suivant (à défaut de raids ce tour-là,
+  jusqu'à sa phase de Mouvement) ; chaque repérage, vrai ou faux, laisse
+  sur l'hex un triangle de la couleur du camp vu, pour toute la partie,
+  dont la bulle d'aide résume ce qu'on y a vu et à quel tour (entrée `duelRecon` du
   journal — en mode debug, le journal indique aussi le chit tiré pour
   chaque zone). L'adversaire voit ses task forces survolées par cette
   reconnaissance bordées de jaune, quel qu'en soit le résultat, jusqu'à la
   reconnaissance suivante ou la nuit, et une modale le lui signale au début
   de son tour suivant. Aucune composition de flotte : on déplace et on
-  recherche les task forces. **En ligne** (case « Jouer en ligne ») : chaque
-  joueur sur son écran, par le serveur des parties (cf. « Parties en
-  ligne ») — mêmes règles, sans écran de passage : chacun ne voit que son
+  recherche les task forces. Une fois les Mouvements des deux camps finis,
+  la partie s'arrête (`duel.pauses` du scénario) sur un **combat naval** —
+  des task forces des deux camps au contact : « Un combat naval se déroule
+  dans les hex … » —, puis sur les **raids** — la reconnaissance du tour
+  précédent a posé un pion « Sighted », aux seuls tours où la piste permet
+  les raids : « Vous pouvez effectuer des raids » ; chaque pause, un panneau
+  qui laisse la carte utilisable, ne se lève que quand les deux joueurs ont
+  cliqué « Continuer » (sur un seul écran, chacun à son tour, après l'écran
+  de passage ; entrées `duelHalt` et `duelReady` du journal). À tout moment
+  après la mise en place, un joueur peut **mettre sur la carte** une de ses
+  task forces (clic droit) : l'adversaire voit son vrai pion, et le voit
+  bouger, jusqu'à la nuit suivante, comme au contact ; chez son joueur, une
+  bordure verte le rappelle (entrée `duelShown`). Le survol d'un pion, même
+  seul sur son hex, le montre en grand, et le bandeau « Vous avez
+  l'initiative » se ferme d'une croix. **En ligne** (case « Jouer en
+  ligne ») : chaque joueur sur son écran, par le serveur des parties
+  (cf. « Parties en ligne ») — mêmes règles, sans écran de passage : chacun ne voit que son
   camp de bout en bout (pas de mode debug en ligne), un
   bandeau l'avertit quand la main est à l'adversaire, et la modale de ce
   qu'il a subi s'ouvre quand elle lui revient ;
@@ -172,13 +188,21 @@ console du navigateur ne peut donc pas trahir.
   serveur vérifie phase, portée et quota, **tire les chits** et envoie au
   chercheur ses seuls pions « Sighted » (ni chit, ni task forces des zones),
   à l'adversaire ses seules task forces survolées.
+- Pauses de fin de Mouvement : le serveur les ouvre au pas qui suit les
+  Mouvements des deux camps (entrée `duelHalt`, envoyée avant le nouveau
+  pas) et refuse tout coup, pas, phase ou reconnaissance tant que chaque
+  joueur n'a pas cliqué « Continuer » (`game:ready`, même hors de son tour).
+- « Mettre sur la carte » (`game:show`, même hors de son tour) : le serveur
+  envoie à l'adversaire la task force et sa position, puis ses coups
+  jusqu'à la nuit suivante.
 - Journal : chaque entrée d'un joueur ne se montre qu'à son camp (`visibleTo`),
-  sauf tours, phases, déploiement et fin de partie ; contact et reconnaissance
-  ne s'écrivent que par le serveur, et chaque joueur les rédige dans sa
-  langue. En ligne, pas de mode debug.
+  sauf tours, phases, déploiement et fin de partie ; contact, reconnaissance,
+  pauses et task forces mises sur la carte ne s'écrivent que par le serveur,
+  et chaque joueur les rédige dans sa langue. En ligne, pas de mode debug.
 
 Les règles que les deux camps comparent (contact, zones de reco, chits,
-nuit) vivent dans `shared/duelRules.js`, utilisé à l'identique par le jeu
+nuit, pauses de fin de Mouvement) vivent dans `shared/duelRules.js`,
+utilisé à l'identique par le jeu
 (duel sur un seul écran) et par le serveur. Le serveur ne vérifie pas encore
 la légalité des mouvements (allure, côtes) : un navigateur modifié pourrait
 déplacer ses task forces au-delà des règles — mais pas voir celles de
@@ -271,12 +295,12 @@ shared/           code commun au jeu et au serveur — JavaScript pur, ni Vue ni
 ├── hex.js, mapShape.js, calibration.js   géométrie de la grille
 ├── edges.js      nature des hexsides (terrain.edges) : franchissement, ZOC
 ├── turnTrack.js  piste de tour détaillée (initiative, détail et conditions par tour, mise en place)
-└── duelRules.js  double aveugle : contact, zones de reco, chits, nuit
+└── duelRules.js  double aveugle : contact, zones de reco, chits, nuit, pauses de fin de Mouvement
 server/src/
 ├── index.js      Express + Socket.IO, purge périodique des parties
 ├── rooms.js      état des rooms (en mémoire), contrôle de tour, journal partagé et sa visibilité
 ├── persistence.js  sauvegarde chiffrée des parties : disque, reprise, fichiers des joueurs
-├── socket.js     évènements temps réel (join, move, turn, phase, log, deploy, over, recon, save)
+├── socket.js     évènements temps réel (join, move, turn, phase, log, deploy, over, recon, ready, show, save)
 ├── duel.js       arbitre du double aveugle en ligne
 ├── modules.js    lecture des modules sur le site du jeu
 ├── errors.js     erreurs renvoyées au client

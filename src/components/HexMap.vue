@@ -31,8 +31,8 @@ import { useModuleRules } from '../lib/moduleRules.js'
 import { isUnit } from '../lib/units.js'
 import { parseSetup, rangeCells, zoneCells } from '../lib/setup.js'
 import { resolveRules, resolveTurnStructure, stackingLimitOf } from '../lib/rules.js'
-import { sideOfStep, resolveTrack, sidesOfTurn, turnOfStep, legacyStepMapper, slotOfStep, duelTrackOptions, turnInfoOf } from '../lib/turnTrack.js'
-import { reconZones, reconFits, resolveRecon, nightTurnsOf, nightSince as nightFellSince } from '../../shared/duelRules.js'
+import { sideOfStep, resolveTrack, sidesOfTurn, turnOfStep, legacyStepMapper, slotOfStep, duelTrackOptions, turnInfoOf, setupSteps } from '../lib/turnTrack.js'
+import { reconZones, reconFits, resolveRecon, nightTurnsOf, nightSince as nightFellSince, pausesAfter, raidsAllowed, endsMovements } from '../../shared/duelRules.js'
 import { connectedGroups } from '../lib/navalCombat.js'
 import CalibrationPanel from './CalibrationPanel.vue'
 import Counter from './Counter.vue'
@@ -122,7 +122,11 @@ const props = defineProps({
 // eux (cf. DemoPlay.vue, JournalPanel.vue::startReplay).
 // `recon` : `{ step, centers }` — en ligne à deux joueurs, hex de reco à
 // soumettre au serveur, qui arbitre la reconnaissance (cf. `launchDuelRecon`).
-const emit = defineEmits(['move', 'turn', 'phase', 'game-over', 'log', 'unlog', 'deploy', 'restart-with', 'recon'])
+// `ready` : `{ step, kind }` — en ligne à deux joueurs, « Continuer » sur une
+// pause de fin de Mouvement (cf. `continueDuelHalt`).
+// `show` : `{ counterId }` — en ligne à deux joueurs, task force à mettre sur
+// la carte de l'adversaire (cf. `showDuelPiece`).
+const emit = defineEmits(['move', 'turn', 'phase', 'game-over', 'log', 'unlog', 'deploy', 'restart-with', 'recon', 'ready', 'show'])
 
 const map = computed(() => props.module.map)
 
@@ -462,6 +466,9 @@ function onTurnChange(info) {
   lastLoggedTurnStep = info.step
   const entry = turnEntryOf(info)
   log(entry.kind, entry.text, entry.data)
+  // Deux joueurs sur cet écran : fin des Mouvements, les pauses s'ouvrent
+  // (cf. `openDuelHalt` — en ligne, c'est le serveur qui les ouvre).
+  if (props.duel && !props.online) openDuelHalt(info.step)
 }
 // Dernier pas inscrit au journal par onTurnChange : `change` repart aussi
 // quand seul le camp actif change sur le même pas (ordre tiré au dé, cf.
@@ -940,13 +947,17 @@ function keepsHand() {
  *  nouveau tour, celui qui finissait l'autre a l'initiative et joue en
  *  premier (cf. `keepsHand`) : `{ newTurn }`, ou `null`. Un bandeau le dit
  *  au joueur toute la phase : sinon, rien ne change à l'écran et il croit
- *  son clic perdu. */
+ *  son clic perdu — à moins qu'il ne le ferme (cf. `handKeptClosed`). */
 const handKept = computed(() => {
   const step = turnInfo.value.step
   if (!props.duel || !(step > 0) || !isLocalTurn.value || handoverSide.value || isReplaying.value || replayLocked.value || gameEnd.value) return null
+  if (handKeptClosed.value === step || duelHaltOpen.value) return null
   if (sideOfStep(trackConfig, step - 1, turnTrackerRef.value?.rollOrders) !== turnInfo.value.activeSideKey) return null
   return { newTurn: turnOfStep(trackConfig, step) !== turnOfStep(trackConfig, step - 1) }
 })
+// Pas de la piste où le joueur a fermé ce bandeau (sa croix) : il ne revient
+// qu'au pas suivant où il garde la main.
+const handKeptClosed = ref(null)
 
 /** Clic sur le bouton "suivant" de la ligne des phases (cf. TurnTracker.vue,
  *  évènement `phase-next`). Le changement de phase est refusé, et la modale
@@ -1190,9 +1201,10 @@ const viewSide = ref(props.online && props.duel ? props.localSide || null : null
 const blindView = computed(() => props.duel && !debug.value)
 /** Camp qui doit prendre l'écran (écran de passage), ou `null` — jamais
  *  pendant un rejeu (cf. `replayLocked`) : seul compte le camp actif à sa
- *  fin. */
+ *  fin. Pendant une pause de fin de Mouvement, le camp qui doit encore
+ *  cliquer « Continuer » (cf. `haltSide`). */
 const handoverSide = computed(() => {
-  const side = turnInfo.value.activeSideKey
+  const side = haltSide.value ?? turnInfo.value.activeSideKey
   if (!props.duel || props.online || !side || side === viewSide.value || isReplaying.value
     || (replayEntries.value.length > 0 && replayIndex.value < replayEntries.value.length)) return null
   return side
@@ -1206,18 +1218,30 @@ function takeOverScreen() {
 /** Début du tour du camp `side` devant l'écran : à la mise en place, son
  *  panneau de renforts s'ouvre ; une modale résume ce qu'il a subi pendant
  *  le tour adverse — contacts pris par l'adversaire (cf. `checkDuelContact`)
- *  et task forces que ses reconnaissances ont survolées (cf. `isScouted`).
+ *  et task forces que ses reconnaissances ont survolées (cf. `isScouted`) —,
+ *  une fois par pas (cf. `recapStep`), et, sur cet écran, les task forces que
+ *  l'adversaire a mises sur la carte depuis (cf. `showsAnnouncedTo`).
  *  `modal: false` : ce résumé est seulement renvoyé, une autre modale le
  *  montre (cf. `yourTurn`). */
 function startOwnTurn(side, { modal = true } = {}) {
   if (phase.value === PHASE_SETUP) openTab.value = side
-  const contacts = contactsSufferedBy(side)
-  const scouted = reconsSufferedBy(side)
-  if (modal && (contacts.length || scouted.length)) {
-    duelContactModal.value = { title: t(contacts.length ? 'duel.contactTitle' : 'duel.scoutedTitle'), lines: [...contacts, ...scouted] }
+  const step = turnInfo.value.step
+  const fresh = recapStep[side] !== step
+  recapStep[side] = step
+  const contacts = fresh ? contactsSufferedBy(side) : []
+  const scouted = fresh ? reconsSufferedBy(side) : []
+  const shows = props.online ? [] : showsAnnouncedTo(side)
+  const lines = [...contacts, ...scouted, ...shows]
+  if (modal && lines.length) {
+    const title = contacts.length ? 'duel.contactTitle' : scouted.length ? 'duel.scoutedTitle' : 'duel.shownTitle'
+    duelContactModal.value = { title: t(title), lines }
   }
-  return [...contacts, ...scouted]
+  return lines
 }
+// Camp -> pas de la piste où son joueur a eu le résumé du tour adverse (cf.
+// `startOwnTurn`) : une pause de fin de Mouvement le fait passer devant
+// l'écran deux fois au même pas.
+let recapStep = {}
 // En ligne, la main revient au joueur de ce navigateur quand l'adversaire a
 // fini (cf. RoomLobby.vue, `game:turn`) : une modale « À vous de jouer » le
 // lui annonce (`yourTurn`), avec, en double aveugle, le même début de tour
@@ -1225,18 +1249,27 @@ function startOwnTurn(side, { modal = true } = {}) {
 // chargement (rejeu du journal partagé, cf. `startSharedJournal`), ni au
 // premier camp de la partie (aucun camp avant lui). Quand il rend la main,
 // son panneau de renforts, ouvert pour la mise en place, se referme : plus
-// rien n'en sort ensuite.
+// rien n'en sort ensuite. Une pause de fin de Mouvement en cours (cf.
+// `duelHalt`) la fait attendre jusqu'à ce qu'elle soit levée (cf.
+// `yourTurnHeld`).
 const yourTurn = ref(null) // { lines } — ce qu'il a subi pendant le tour adverse
 const yourTurnButton = ref(null)
+const yourTurnHeld = ref(null) // { lines } — en attente de la fin de la pause
 watch(() => [turnInfo.value.step, turnInfo.value.activeSideKey], ([, side], [, previousSide]) => {
   if (!props.online || !props.localSide || isReplaying.value || replayLocked.value) return
   const mine = side === props.localSide
   if (mine && previousSide && previousSide !== props.localSide) {
-    yourTurn.value = { lines: props.duel ? startOwnTurn(side, { modal: false }) : [] }
-    nextTick(() => yourTurnButton.value?.focus())
+    const lines = props.duel ? startOwnTurn(side, { modal: false }) : []
+    if (duelHaltOpen.value) yourTurnHeld.value = { lines }
+    else showYourTurn({ lines })
   } else if (props.duel && mine) startOwnTurn(side)
   else if (props.duel && openTab.value === props.localSide) openTab.value = null
 })
+/** Modale « À vous de jouer » (cf. `yourTurn`), bouton prêt au clavier. */
+function showYourTurn(value) {
+  yourTurn.value = value
+  nextTick(() => yourTurnButton.value?.focus())
+}
 // Onglet en arrière-plan : son titre annonce aussi que la main est revenue,
 // jusqu'à la fermeture de la modale.
 let titleBeforeTurn = null
@@ -1322,14 +1355,16 @@ function contactTexts(contact) {
   }
 }
 /** La task force `counter` vient de bouger (cf. `stepCounter`) : au
- *  contact de task forces ennemies qu'elle ne voyait pas encore ? En ligne,
+ *  contact de task forces ennemies qu'elle ne voyait pas encore — ou qui ne
+ *  la voyaient pas, mise sur la carte (cf. `showDuelPiece`) ? En ligne,
  *  c'est le serveur qui le dit (cf. server/src/duel.js, `applyRemoteEntry`) :
  *  ce navigateur ignore où sont les task forces adverses. */
 function checkDuelContact(counter) {
   if (!props.duel || props.online || !isDuelPiece(counter)) return
   const side = sideOfCounter(counter)
   const ids = counters.value.filter((other) => isDuelPiece(other) && sideOfCounter(other) !== side
-    && !seenBy(side, other.id) && moduleRules.inContact(counter, other)).map((other) => String(other.id))
+    && (!seenBy(side, other.id) || !seenBy(sideOfCounter(other), counter.id)) && moduleRules.inContact(counter, other))
+    .map((other) => String(other.id))
   if (!ids.length) return
   const hex = hexId(counter.col + 1, counter.row)
   const contact = { step: turnTrackerRef.value?.currentStep ?? 0, turn: turnInfo.value.turn, side, unitId: String(counter.id), ids, hex }
@@ -1381,6 +1416,179 @@ const isScoutedEntry = (entry) => entry.kind === 'duelRecon' && !entry.data?.zon
 /** Texte du journal de la cible d'une reconnaissance (`by`) : ses task
  *  forces survolées (`fleets`), et où (`hexes`). */
 const scoutedText = ({ by, fleets, hexes }) => t('log.duelScouted', { side: sideLabel(by), units: unitsWithHexes(fleets, hexes) }, fleets.length)
+
+// --- Pauses de fin de Mouvement à deux joueurs (`duel.pauses` du scénario,
+// cf. shared/duelRules.js, « Pauses de fin de Mouvement ») : une fois les
+// Mouvements des deux camps finis, le pas suivant s'ouvre sur le combat
+// naval (task forces au contact), puis sur les raids (pions "Sighted" de la
+// reconnaissance du tour précédent). Chacune dans un panneau qui laisse la
+// carte au joueur — survol, « Mettre sur la carte » (cf. `duelShowItem`) —
+// mais fige la partie (cf. `inputLocked`) jusqu'à ce que les DEUX joueurs
+// aient cliqué « Continuer ». En ligne, le serveur les ouvre et les lève
+// (cf. server/src/duel.js::pauseAfter, rooms.js::recordReady) ; sur cet
+// écran, ce navigateur (cf. `openDuelHalt`), et chaque joueur clique devant
+// l'écran — celui qui y est d'abord, l'autre après l'écran de passage (cf.
+// `haltSide`). Inscrites au journal (entrées `duelHalt`, `duelReady`), d'où
+// le rejeu les reprend.
+const duelPauses = props.duel ? scenario?.duel?.pauses ?? null : null
+const duelSides = Object.keys(props.module.sides ?? {})
+// Dernière pause ouverte, gardée une fois levée (cf. `sightingGone`) : `{
+// step, turn, items: [{ kind: 'combat' | 'raids', battles?, ready: [camp] }]
+// }`, ou `null`.
+const duelHalt = ref(null)
+/** Pause en cours — la première qui attend encore un joueur —, ou `null`. */
+const haltItem = computed(() => {
+  const halt = duelHalt.value
+  if (!halt || halt.step !== turnInfo.value.step) return null
+  return halt.items.find((item) => duelSides.some((side) => !item.ready.includes(side))) ?? null
+})
+const duelHaltOpen = computed(() => !!haltItem.value)
+const haltTitle = computed(() => (haltItem.value ? t(haltItem.value.kind === 'combat' ? 'duelHalt.combatTitle' : 'duelHalt.raidsTitle') : ''))
+/** Sur cet écran : le camp qui doit cliquer « Continuer » — celui qui est
+ *  devant l'écran d'abord, puis l'autre (cf. `handoverSide`). */
+const haltSide = computed(() => {
+  const item = haltItem.value
+  if (!item || props.online) return null
+  const waiting = duelSides.filter((side) => !item.ready.includes(side))
+  return waiting.includes(viewSide.value) ? viewSide.value : waiting[0] ?? null
+})
+/** En ligne : le joueur de ce navigateur a-t-il déjà cliqué « Continuer » ? */
+const haltDone = computed(() => !!props.online && !!haltItem.value?.ready.includes(props.localSide))
+// La main revient au joueur une fois la pause levée (cf. `yourTurnHeld`).
+watch(duelHaltOpen, (open) => {
+  if (open || !yourTurnHeld.value) return
+  showYourTurn(yourTurnHeld.value)
+  yourTurnHeld.value = null
+})
+
+/** Pauses de l'arrivée au pas `step` (cf. shared/duelRules.js::pausesAfter)
+ *  — données de l'entrée `duelHalt` du journal, ou `null`. Les task forces
+ *  des deux camps sont sur cet écran ; les pions "Sighted", dans les
+ *  reconnaissances (cf. `duelRecons`). */
+function duelHaltAt(step) {
+  if (!duelPauses) return null
+  const pieces = counters.value.filter((counter) => isDuelPiece(counter) && !eliminatedIds.value.has(String(counter.id)))
+    .map((counter) => ({ id: String(counter.id), side: sideOfCounter(counter), col: counter.col, row: counter.row }))
+  const items = pausesAfter(trackConfig, step - 1, {
+    pauses: duelPauses,
+    movementPhase: MOVEMENT_PHASE,
+    pieces,
+    touching: (a, b) => moduleRules.inContact(a, b),
+    sighted: (turn) => duelRecons.value.some((recon) => recon.turn === turn && recon.zones.some((zone) => zone.markers?.length)),
+  })
+  return items.length ? { step, turn: turnOfStep(trackConfig, step), items, track: TRACK_VERSION } : null
+}
+/** Sur cet écran, arrivée au pas `step` : ses pauses s'ouvrent, s'il y en a. */
+function openDuelHalt(step) {
+  const halt = duelHaltAt(step)
+  if (!halt) return
+  applyDuelHalt(halt)
+  log('duelHalt', duelHaltText(halt), halt)
+}
+/** Les pauses `halt` s'ouvrent — en jeu comme au rejeu. */
+function applyDuelHalt(halt) {
+  duelHalt.value = { ...halt, items: halt.items.map((item) => ({ ...item, ready: [] })) }
+}
+/** Le camp `side` a cliqué « Continuer » sur la pause `kind` du pas `step`. */
+function applyDuelReady({ step, kind, side }) {
+  const halt = duelHalt.value
+  if (halt?.step !== step) return
+  duelHalt.value = { ...halt, items: halt.items.map((item) => (item.kind === kind && !item.ready.includes(side)
+    ? { ...item, ready: [...item.ready, side] } : item)) }
+}
+/** « Continuer » : le joueur devant l'écran lève la pause en cours de son
+ *  côté — en ligne, le serveur le dit aux deux camps (entrée `duelReady`). */
+function continueDuelHalt() {
+  const item = haltItem.value
+  const side = props.online ? props.localSide : haltSide.value
+  if (!item || !side || item.ready.includes(side) || actionsLocked.value) return
+  const ready = { step: duelHalt.value.step, kind: item.kind, side, track: TRACK_VERSION }
+  if (props.online) {
+    emit('ready', ready)
+    return
+  }
+  applyDuelReady(ready)
+  log('duelReady', t('log.duelReady', { side: sideLabel(side) }), ready)
+}
+/** Ligne de journal des pauses `halt`. */
+function duelHaltText(halt) {
+  return halt.items.map((item) => (item.kind === 'combat'
+    ? t('log.duelCombat', { hexes: item.battles.map((battle) => battle.join(', ')).join(' ; ') })
+    : t('log.duelRaids'))).join(' — ')
+}
+/** Pas de la piste qui suit les Mouvements du tour `turn` — celui de ses
+ *  pauses (cf. shared/duelRules.js::endsMovements) —, ou `null`. */
+function pauseStepOf(turn) {
+  const offset = setupSteps(trackConfig)
+  const rank = (trackConfig?.slots ?? []).findIndex((slot, index) => slot.turn === turn
+    && endsMovements(trackConfig, index + offset, MOVEMENT_PHASE))
+  return rank === -1 ? null : rank + offset + 1
+}
+
+// --- « Mettre sur la carte » (deux joueurs, clic droit sur une de ses task
+// forces, cf. `duelShowItem`) : son joueur la montre à l'adversaire, qui la
+// voit — et la voit bouger — jusqu'à la nuit suivante, comme au contact (cf.
+// `seenBy`) ; à tout moment après la mise en place, même hors de son tour ou
+// pendant une pause. En ligne, le serveur la transmet à l'adversaire,
+// position comprise (cf. server/src/duel.js::show), et un message l'en
+// avertit ; sur cet écran, le résumé de son tour suivant (cf.
+// `startOwnTurn`). Inscrit au journal (entrée `duelShown`), d'où le rejeu le
+// reprend.
+// Task forces mises sur la carte, dans l'ordre : `{ step, turn, side,
+// unitId, hex }`.
+const duelShows = ref([])
+// Camp -> nombre de `duelShows` déjà annoncés à son joueur (sur cet écran).
+let showsAnnounced = {}
+/** Entrée « Mettre sur la carte » du menu du pion `id` : une task force du
+ *  joueur devant l'écran, que l'adversaire ne voit pas déjà — ou `null`. */
+function duelShowItem(id) {
+  if (!props.duel || actionsLocked.value || phase.value === PHASE_SETUP || handoverSide.value) return null
+  const counter = counters.value.find((other) => String(other.id) === String(id))
+  const side = sideOfCounter(counter)
+  if (!isDuelPiece(counter) || !side || hiddenSide(side) || seenBy(enemySideOf(side), counter.id)) return null
+  return { label: t('menu.showOnMap'), action: () => showDuelPiece(counter) }
+}
+/** « Mettre sur la carte » la task force `counter` (cf. `duelShowItem`). */
+function showDuelPiece(counter) {
+  if (props.online) {
+    emit('show', { counterId: String(counter.id) })
+    return
+  }
+  const shown = { step: turnTrackerRef.value?.currentStep ?? 0, turn: turnInfo.value.turn, side: sideOfCounter(counter),
+    unitId: String(counter.id), hex: hexId(counter.col + 1, counter.row), track: TRACK_VERSION }
+  applyDuelShown(shown)
+  log('duelShown', shownText(shown), shown)
+}
+/** La task force `shown.unitId` est montrée à l'adversaire — en jeu comme
+ *  au rejeu. En ligne, l'entrée porte sa position (`positions`) : elle
+ *  apparaît là chez l'adversaire. */
+function applyDuelShown(shown) {
+  const other = enemySideOf(shown.side)
+  duelSeen.value = { ...duelSeen.value, [other]: { ...duelSeen.value[other], [shown.unitId]: shown.turn } }
+  duelShows.value = [...duelShows.value, shown]
+  for (const [id, at] of Object.entries(shown.positions ?? {})) {
+    if (sideOfCounter(counterDefinition(id)) !== props.localSide) revealCounter(id, at)
+  }
+  // Rejeu : rien de neuf à annoncer (cf. `showsAnnouncedTo`).
+  if (isReplaying.value) for (const side of duelSides) showsAnnounced[side] = duelShows.value.length
+}
+/** Ligne de journal d'une task force mise sur la carte. */
+const shownText = (shown) => t('log.duelShown', { unit: counterDefinition(shown.unitId)?.name ?? shown.unitId,
+  side: sideLabel(shown.side), hex: shown.hex })
+/** Task forces que l'adversaire du camp `side` a mises sur la carte depuis
+ *  la dernière fois qu'on le lui a dit (cf. `startOwnTurn`) : une ligne
+ *  chacune. */
+function showsAnnouncedTo(side) {
+  const fresh = duelShows.value.slice(showsAnnounced[side] ?? 0).filter((shown) => shown.side !== side)
+  showsAnnounced[side] = duelShows.value.length
+  return fresh.map((shown) => t('duel.shownSuffered', { side: sideLabel(shown.side),
+    unit: counterDefinition(shown.unitId)?.name ?? shown.unitId, hex: shown.hex }))
+}
+/** Task force du joueur devant l'écran que l'adversaire voit — contact, ou
+ *  mise sur la carte : bordure verte (cf. Counter.vue, `known`). */
+const knownToEnemy = (counter) => props.duel && isDuelPiece(counter)
+  && (!blindView.value || sideOfCounter(counter) === viewSide.value) && seenBy(enemySideOf(sideOfCounter(counter)), counter.id)
+
 /** Ce camp est-il caché au joueur devant l'écran ? Tous, le temps de
  *  l'écran de passage. */
 const hiddenSide = (side) => blindView.value && (!!handoverSide.value || side !== viewSide.value)
@@ -1396,13 +1604,28 @@ function isShownCounter(counter) {
   return !hiddenSide(sideOfCounter(owner)) || (!handoverSide.value && !!owner && seenBy(viewSide.value, owner.id))
 }
 // Pions affichés sur la carte, dans les piles et leur fenêtre de survol —
-// sans les pions "Sighted" d'une reconnaissance à deux passés la phase de
-// Mouvement suivante (cf. `movedSince`, mode debug compris).
+// sans les pions "Sighted" d'une reconnaissance à deux qui ont fait leur
+// temps (cf. `sightingGone`, mode debug compris).
 const shownCounters = computed(() => {
   const current = counters.value.some((counter) => counter.reconSide)
-    ? counters.value.filter((counter) => !counter.reconSide || !movedSince(counter)) : counters.value
+    ? counters.value.filter((counter) => !counter.reconSide || !sightingGone(counter)) : counters.value
   return blindView.value ? current.filter(isShownCounter) : current
 })
+/** Le pion "Sighted" `marker` a-t-il fait son temps ? Si le tour qui suit
+ *  sa pose a des raids (cf. `duelPauses`), il reste jusqu'à ce que les
+ *  pauses de fin de Mouvement de ce tour-là soient levées — les raids le
+ *  visent — ; sinon, jusqu'à la phase de Mouvement suivante (cf.
+ *  `movedSince`). */
+function sightingGone(marker) {
+  const next = marker.placedTurn + 1
+  if (marker.placedStep == null || !raidsAllowed(trackConfig, next, duelPauses?.raids)) return movedSince(marker)
+  const pauseStep = pauseStepOf(next)
+  const current = turnTrackerRef.value?.currentStep ?? 0
+  if (pauseStep == null || current < pauseStep) return false
+  // Au pas des pauses, une fois qu'elles sont levées — en ligne, une fois
+  // aussi que le serveur les a annoncées.
+  return current > pauseStep || (duelHalt.value?.step === pauseStep && !duelHaltOpen.value)
+}
 /** Une phase de Mouvement a-t-elle commencé depuis la pose du pion
  *  `marker` (son pas `placedStep` ; à défaut, son tour `placedTurn`) ? Ce
  *  qu'a vu une reconnaissance tombe ainsi d'une phase de Mouvement à
@@ -1418,8 +1641,10 @@ function movedSince(marker) {
 /** Entrée du journal visible du joueur devant l'écran : celles d'un pion ou
  *  d'une composition de l'adversaire sont cachées ; la reconnaissance
  *  ennemie, vue de sa cible, ne se montre qu'à elle — et seulement si elle
- *  a survolé quelque chose. */
+ *  a survolé quelque chose. Les « Continuer » des pauses (cf.
+ *  `continueDuelHalt`) ne se montrent jamais. */
 function journalEntryVisible(entry) {
+  if (entry.kind === 'duelReady') return false
   if (isScoutedEntry(entry) && !scoutedFleetsOf(entry.data).length) return false
   if (!blindView.value) return true
   const data = entry.data ?? {}
@@ -1438,7 +1663,8 @@ function journalEntryColor(entry) {
   const side = data.counterId != null ? sideOfCounter(counterDefinition(data.counterId))
     : entry.kind === 'alliedFleet' ? moduleRules.alliedFleetSide
     : entry.kind === 'duelScouted' ? data.by
-    : entry.kind === 'duelRecon' || entry.kind === 'contact' ? data.side
+    : entry.kind === 'duelRecon' || entry.kind === 'contact' || entry.kind === 'duelShown' ? data.side
+    : entry.kind === 'duelHalt' ? null
     : entry.kind === 'gameover' ? data.loser
     : Number.isInteger(data.step) ? sideOfStep(trackConfig, data.step, turnTrackerRef.value?.rollOrders) : null
   return side && props.module.sides?.[side] ? sideColor(side) : null
@@ -1588,15 +1814,23 @@ function forgetRemoval(id) {
 const isEngineCounter = (id) => !!moduleRules.autoMoveSide && sideOfCounter(counterDefinition(id)) === moduleRules.autoMoveSide
 
 function onCounterContextMenu(id, ev) {
+  // « Mettre sur la carte » (deux joueurs, cf. `duelShowItem`) : à tout
+  // moment, même quand le reste du menu est fermé — hors de son tour,
+  // pendant une pause de fin de Mouvement.
+  const showItem = duelShowItem(id)
   // Mise en place à deux : aucun menu — un pion se retire en le remettant
   // dans le panneau (cf. `dropDuelCounter`). En ligne à deux, aucun sur un
   // pion adverse découvert : son camp seul en dispose.
-  if (inputLocked.value || (props.duel && phase.value === PHASE_SETUP)) return
+  if (inputLocked.value || (props.duel && phase.value === PHASE_SETUP)) {
+    if (showItem) openContextMenu(ev, [showItem])
+    return
+  }
   if (props.online && props.duel && sideOfCounter(counterDefinition(id)) !== props.localSide) return
   const items = isEngineCounter(id) ? [] : [
     { label: t('menu.putBack'), action: () => returnCounterToReinforcements(id) },
     { label: t('menu.eliminate'), action: () => eliminateCounter(id) },
   ]
+  if (showItem) items.unshift(showItem)
   // Reconnaissance du moteur (cf. `reportRecon`) : sur une unité de l'hex
   // qu'il a désigné, en tête du menu.
   const clicked = counters.value.find((counter) => String(counter.id) === String(id))
@@ -1907,7 +2141,9 @@ const ZERO_OFFSET = { dx: 0, dy: 0 }
 // --- Fenêtre de survol d'une pile (cf. StackPopup.vue) : survoler un pion
 // d'un hex qui en porte PLUSIEURS — unités, marqueurs, toute sorte de pion —
 // montre toute la pile en grand, l'empilement sur la
-// carte masquant en partie les pions du dessous. Rien pour un pion seul.
+// carte masquant en partie les pions du dessous. Rien pour un pion seul —
+// sauf à deux joueurs, où tout pion survolé s'y montre, plus grand encore :
+// de quoi lire la désignation d'une task force.
 // Coupée pendant un glisser et à l'ouverture d'un menu contextuel.
 const hoveredCounter = ref(null) // { id, col, row, anchor: rect écran } | null
 function onCounterHover(id, ev) {
@@ -1922,12 +2158,12 @@ function onCounterUnhover(id) {
 }
 /** Pions de l'hex survolé, du dessus vers le dessous de la pile (ordre de
  *  peinture du template inversé : pions de repérage, unités, marqueurs) —
- *  vide s'il n'y en a qu'un. */
+ *  vide s'il n'y en a qu'un, sauf à deux joueurs. */
 const hoveredStackCounters = computed(() => {
   const hover = hoveredCounter.value
   if (!hover) return []
   const here = shownCounters.value.filter((counter) => counter.col === hover.col && counter.row === hover.row && !replacesUnitImage(counter))
-  if (here.length < 2) return []
+  if (here.length < (props.duel ? 1 : 2)) return []
   // Les pions de repérage disent le tour où ils ont été posés.
   return [
     ...here.filter((counter) => !isUnit(counter) && !counter.attachedTo),
@@ -2776,9 +3012,11 @@ function onManualRecon(hex, clicked = null) {
 // l'un de ses hex au hasard — en ligne, c'est le serveur qui tire et qui
 // répond (cf. `launchDuelRecon`) —,
 // sur la carte de ce joueur seul (cf. `isShownCounter`), à la place de
-// ceux de sa reconnaissance précédente, jusqu'à la phase de Mouvement
-// suivante (cf. `movedSince`). Les pions ne suivent pas les task forces
-// repérées. Chaque repérage, vrai ou faux, laisse un triangle durable sur
+// ceux de sa reconnaissance précédente, jusqu'aux raids du tour suivant —
+// à défaut, jusqu'à la phase de Mouvement suivante (cf. `sightingGone`). Les
+// pions ne suivent pas les task forces repérées. Les avions rentrés, le
+// panneau se referme et un message dit combien de pions ils ont posés.
+// Chaque repérage, vrai ou faux, laisse un triangle durable sur
 // l'hex, avec ce qui a été vu et quand (cf. `duelSightingMarks`). Le chit
 // reste caché — sauf au journal en mode debug (cf. `journalDebugNote`) :
 // rien ne distingue une zone vide d'un "Contact Lost".
@@ -2858,23 +3096,25 @@ function journalDebugNote(entry) {
  *  survolé. */
 const isScouted = (counter) => duelScoutedIds.value.has(String(counter.id))
   && (!blindView.value || sideOfCounter(counter) === viewSide.value)
-// Pas de la piste où le joueur a refermé le panneau ("Continuer"), sa
-// reconnaissance faite — ou impossible, sans porte-avions.
+// Pas de la piste où le joueur a refermé le panneau ("Continuer") : sa
+// reconnaissance impossible, sans porte-avions (faite, il se referme seul).
 const duelReconClosed = ref(null)
 // Pas de la piste où le joueur a renoncé à sa reconnaissance ("Annuler les
 // vols", cf. `askCancelFlights`) : plus d'hex de reco à désigner.
 const duelReconDeclined = ref(null)
 const currentStepNow = () => turnTrackerRef.value?.currentStep ?? null
-/** Phase de reconnaissance du joueur devant l'écran ? */
+/** Phase de reconnaissance du joueur devant l'écran — pauses de fin de
+ *  Mouvement levées (cf. `duelHalt`) ? */
 const duelReconActive = computed(() => !!duelRecon && !handoverSide.value && !replayLocked.value && isLocalTurn.value
-  && reconPhaseOf(turnInfo.value.activeSideKey) && duelReconDeclined.value !== currentStepNow())
+  && !duelHaltOpen.value && reconPhaseOf(turnInfo.value.activeSideKey) && duelReconDeclined.value !== currentStepNow())
 const duelReconDone = computed(() => duelReconLaunched.value.has(currentStepNow()))
 // En ligne : pas de la piste où le décollage attend la réponse du serveur
 // (cf. `launchDuelRecon`, `reconRefused`).
 const duelReconPending = ref(null)
 const duelReconWaiting = computed(() => duelReconPending.value != null && duelReconPending.value === currentStepNow())
-/** Panneau de la reconnaissance affiché : jusqu'à "Continuer". */
-const duelReconPanel = computed(() => duelReconActive.value && duelReconClosed.value !== currentStepNow())
+/** Panneau de la reconnaissance affiché : jusqu'au retour des avions — ou,
+ *  sans porte-avions sur la carte, jusqu'à "Continuer". */
+const duelReconPanel = computed(() => duelReconActive.value && !duelReconDone.value && duelReconClosed.value !== currentStepNow())
 const closeDuelRecon = () => { duelReconClosed.value = currentStepNow() }
 const duelReconCenters = computed(() => (duelReconPlan.value.step === currentStepNow() ? duelReconPlan.value.centers : []))
 /** Porte-avions du camp actif sur la carte (rôle `duel.recon.role`). */
@@ -3064,6 +3304,9 @@ function applyDuelRecon(recon) {
   duelReconLaunched.value = new Set(duelReconLaunched.value).add(recon.step)
   if (duelReconPending.value === recon.step) duelReconPending.value = null
   duelReconPlan.value = { step: recon.step, centers: zones.map(({ col, row }) => ({ col, row })), found: markers.length }
+  // Avions rentrés : le panneau se referme (cf. `duelReconPanel`), un
+  // message dit ce qu'ils ont posé.
+  if (!isReplaying.value) reconToast.value = { id: newUid(), text: t('duelRecon.done', { n: markers.length }, markers.length) }
 }
 
 // --- Support de task force (cf. `moduleRules.fleetDisplay`,
@@ -4021,6 +4264,12 @@ function applyRemoteEntry(entry) {
   if (entry.kind === 'contact' && props.duel && entry.data?.side === props.localSide) {
     duelContactModal.value = { title: t('duel.contactTitle'), lines: [contactTexts(entry.data).found] }
   }
+  // Task force que l'adversaire met sur la carte (cf. `showDuelPiece`) : un
+  // message le dit.
+  if (entry.kind === 'duelShown' && props.duel && entry.data?.side !== props.localSide) {
+    reconToast.value = { id: entry.uid, text: t('duel.shownToast', { side: sideLabel(entry.data.side),
+      unit: counterDefinition(entry.data.unitId)?.name ?? entry.data.unitId, hex: entry.data.hex }) }
+  }
 }
 
 /** Entrée du journal partagé écrite par le serveur, qui ne parle aucune
@@ -4035,6 +4284,9 @@ function withText(entry) {
     return fleets.length ? { ...entry, text: scoutedText({ by: entry.data.side, fleets, hexes: entry.data.hexes }) } : entry
   }
   if (entry.kind === 'duelRecon' && entry.data.zones?.some((zone) => zone.col != null)) return { ...entry, text: duelReconText(entry.data) }
+  if (entry.kind === 'duelHalt') return { ...entry, text: duelHaltText(entry.data) }
+  if (entry.kind === 'duelReady') return { ...entry, text: t('log.duelReady', { side: sideLabel(entry.data.side) }) }
+  if (entry.kind === 'duelShown') return { ...entry, text: shownText(entry.data) }
   return entry
 }
 
@@ -4109,6 +4361,13 @@ function resetBoardForReplay() {
   duelReconLaunched.value = new Set()
   duelRecons.value = []
   duelReconClosed.value = null
+  // Pauses et task forces mises sur la carte : rétablies par les entrées
+  // `duelHalt`, `duelReady` et `duelShown` rejouées.
+  duelHalt.value = null
+  duelShows.value = []
+  showsAnnounced = {}
+  recapStep = {}
+  yourTurnHeld.value = null
   reconUses.value = new Map()
   autoMoveTrails.value = new Map()
   // Combats navals : rétablis par les entrées `navalCombat` rejouées.
@@ -4234,6 +4493,15 @@ function applyReplayEntry(entry) {
     // Reconnaissance à deux joueurs (cf. `launchDuelRecon`) : le journal
     // fait foi, jamais un nouveau tirage.
     applyDuelRecon({ ...entryData, step: journalStep(entryData.step, entryData) })
+  } else if (entry.kind === 'duelHalt') {
+    // Pauses de fin de Mouvement à deux joueurs (cf. `openDuelHalt`).
+    applyDuelHalt({ ...entryData, step: journalStep(entryData.step, entryData) })
+  } else if (entry.kind === 'duelReady') {
+    // « Continuer » d'un joueur sur une pause (cf. `continueDuelHalt`).
+    applyDuelReady({ ...entryData, step: journalStep(entryData.step, entryData) })
+  } else if (entry.kind === 'duelShown') {
+    // Task force mise sur la carte (cf. `showDuelPiece`).
+    applyDuelShown(entryData)
   } else if (entry.kind === 'fleetConversion') {
     // Carrier TF sans porte-avions (cf. `convertCarrierlessFleets`).
     applyFleetConversion(entryData)
@@ -4312,8 +4580,11 @@ const actionsLocked = computed(() => replayLocked.value || loserSide.value != nu
 // `actionsLocked` : chez le joueur qui attend, la partie continue (synchro),
 // seule sa saisie est fermée. Le serveur applique la même règle de son côté
 // (cf. server/src/rooms.js::isPlayersTurn) : ce verrou-ci n'est que le
-// confort de l'interface.
-const inputLocked = computed(() => actionsLocked.value || (props.online && !isLocalTurn.value) || autoMoveAnimating.value)
+// confort de l'interface. Fermée aussi, chez les deux joueurs, pendant une
+// pause de fin de Mouvement (cf. `duelHalt`) — sauf son « Continuer » et
+// « Mettre sur la carte » (cf. `duelShowItem`).
+const inputLocked = computed(() => actionsLocked.value || (props.online && !isLocalTurn.value) || autoMoveAnimating.value
+  || duelHaltOpen.value)
 
 // Piste de tour complétée de ses créneaux si elle entremêle les phases (cf.
 // lib/turnTrack.js::resolveTrack) — celle que reçoit TurnTracker.vue.
@@ -4626,7 +4897,7 @@ function onMapDragEnd() {
             :class="{ 'drag-source': dragGhost && draggedCounterId === counter.id }"
             :row="shownHex(counter).row" :calibration="calibration" :selected="selectedCounterId === counter.id" :selectable="selectable"
             :moved="showMovedRings && movedThisTurnIds.has(String(counter.id)) && !autoMoveHeld.has(String(counter.id))" :label="privateLabelOf(counter)"
-            :known="moduleRules.isKnownTarget(counter)" :scouted="isScouted(counter)"
+            :known="moduleRules.isKnownTarget(counter) || knownToEnemy(counter)" :scouted="isScouted(counter)"
             :offset="stackOffsets.get(counter.id) ?? ZERO_OFFSET" :drag-px="draggedCounterId === counter.id ? dragCurrentPx : shownPx(counter)"
             @select="onCounterSelect" @dragstart="onCounterDragStart" @contextmenu="onCounterContextMenu"
             @hover="onCounterHover" @unhover="onCounterUnhover" />
@@ -4655,12 +4926,14 @@ function onMapDragEnd() {
       </div>
     </main>
     <!-- À deux joueurs : le joueur garde la main (cf. `handKept`), en haut
-         de la carte toute la phase. -->
-    <p v-if="handKept" class="hand-kept" role="status" :style="{ '--side': sideColor(turnInfo.activeSideKey) }">
-      {{ handKept.newTurn
+         de la carte toute la phase — à moins qu'il ne le ferme. -->
+    <div v-if="handKept" class="hand-kept" role="status" :style="{ '--side': sideColor(turnInfo.activeSideKey) }">
+      <span>{{ handKept.newTurn
         ? $t('duel.initiativeBanner', { turn: turnInfo.turn, phase: phaseName(phase) })
-        : $t('duel.keepHandBanner', { phase: phaseName(phase) }) }}
-    </p>
+        : $t('duel.keepHandBanner', { phase: phaseName(phase) }) }}</span>
+      <button type="button" class="hand-kept-close" :title="$t('common.close')" :aria-label="$t('common.close')"
+        @click="handKeptClosed = turnInfo.step">×</button>
+    </div>
     </div>
 
     <CalibrationPanel v-if="showCalib" :calibration="calibration" :grid-style="gridStyle" :map-config="mapConfig"
@@ -4701,9 +4974,8 @@ function onMapDragEnd() {
     <div v-if="duelReconPanel" class="duel-recon" role="region" :aria-label="$t('duelRecon.title', { side: sideLabel(turnInfo.activeSideKey) })"
       :style="{ '--side': sideColor(turnInfo.activeSideKey) }">
       <strong>{{ $t('duelRecon.title', { side: sideLabel(turnInfo.activeSideKey) }) }}</strong>
-      <template v-if="!duelReconCarriers.length || duelReconDone">
-        <p v-if="!duelReconCarriers.length">{{ $t('duelRecon.noCarrier') }}</p>
-        <p v-else>{{ $t('duelRecon.done', { n: duelReconPlan.found }, duelReconPlan.found) }}</p>
+      <template v-if="!duelReconCarriers.length">
+        <p>{{ $t('duelRecon.noCarrier') }}</p>
         <button type="button" class="naval-org-btn" @click="closeDuelRecon">{{ $t('duelRecon.continue') }}</button>
       </template>
       <template v-else>
@@ -4718,6 +4990,24 @@ function onMapDragEnd() {
           </button>
         </div>
       </template>
+    </div>
+    <!-- Pause de fin de Mouvement à deux joueurs (cf. `duelHalt`) : la carte
+         reste à portée (survol, « Mettre sur la carte »), la partie attend
+         le « Continuer » des deux joueurs. -->
+    <div v-if="haltItem && !handoverSide && !replayLocked" class="duel-halt" role="region" :aria-label="haltTitle"
+      :style="{ '--side': haltItem.kind === 'combat' ? 'var(--c-red)' : 'var(--c-orange)' }">
+      <strong>{{ haltTitle }}</strong>
+      <template v-if="haltItem.kind === 'combat'">
+        <p v-for="battle in haltItem.battles" :key="battle.join()">{{ $t('duelHalt.combat', { hexes: battle.join(', ') }, battle.length) }}</p>
+      </template>
+      <p v-else>{{ $t('duelHalt.raids') }}</p>
+      <p class="duel-halt-status">
+        <template v-for="(side, index) in duelSides" :key="side">{{ index ? ' · ' : '' }}{{
+          $t(haltItem.ready.includes(side) ? 'duelHalt.ready' : 'duelHalt.waiting', { side: sideLabel(side) }) }}</template>
+      </p>
+      <button v-if="!haltDone" type="button" class="naval-org-btn" :disabled="actionsLocked" @click="continueDuelHalt">
+        {{ $t('duelHalt.continue') }}
+      </button>
     </div>
     <!-- Reconnaissance à deux : moins d'hex de reco que le maximum (cf.
          `askLaunchDuelRecon`, `askCancelFlights`). -->
@@ -4756,9 +5046,9 @@ function onMapDragEnd() {
       :plane-states="moduleRules.planeStates" :plane-state-of="moduleRules.planeStateOf" @plane-state="setPlaneState" :raid="raidViews[0].raid" :debug="debug" @odds="openRaidOdds" @close="closeRaidView" />
     <RaidOddsModal v-if="raidOdds" :title="raidOdds.title" :planes="raidOdds.planes" :candidates="raidOdds.candidates"
       :plan="moduleRules.planRaidOptions" :chosen-id="raidOdds.chosenId" :chosen-points="raidOdds.chosenPoints" @close="raidOdds = null" />
-    <StackPopup v-if="sightingTip" :counters="sightingTip.counters" :anchor="sightingTip.anchor" :title="sightingTip.title" />
-    <StackPopup v-if="hoveredStackCounters.length" :counters="hoveredStackCounters" :anchor="hoveredCounter.anchor"
-      :title="$t('stack.title', { hex: hexId(hoveredCounter.col + 1, hoveredCounter.row), n: hoveredStackCounters.length })" />
+    <StackPopup v-if="sightingTip" :counters="sightingTip.counters" :anchor="sightingTip.anchor" :title="sightingTip.title" :large="duel" />
+    <StackPopup v-if="hoveredStackCounters.length" :counters="hoveredStackCounters" :anchor="hoveredCounter.anchor" :large="duel"
+      :title="$t('stack.title', { hex: hexId(hoveredCounter.col + 1, hoveredCounter.row), n: hoveredStackCounters.length }, hoveredStackCounters.length)" />
 
     <!-- Signaler un bug : cf. `openBugReport`. -->
     <!-- Guide de l'interface : cf. `showGuide`. -->
@@ -4772,7 +5062,7 @@ function onMapDragEnd() {
         :style="{ '--side': sideColor(handoverSide) }">
         <div class="handover-card">
           <p class="handover-when">
-            {{ phase === PHASE_SETUP ? $t('phases.setup') : $t('duel.handoverTurn', { turn: turnInfo.turn, phase: phaseName(phase) }) }}
+            {{ phase === PHASE_SETUP ? $t('phases.setup') : $t('duel.handoverTurn', { turn: turnInfo.turn, phase: haltItem ? haltTitle : phaseName(phase) }) }}
           </p>
           <h2 id="handover-title">{{ $t('duel.handoverTitle', { side: sideLabel(handoverSide) }) }}</h2>
           <p class="handover-text">{{ $t('duel.handoverText', { side: sideLabel(handoverSide) }) }}</p>
@@ -4799,7 +5089,7 @@ function onMapDragEnd() {
       </div>
     </Teleport>
     <!-- En ligne : la main est à l'adversaire (cf. `isLocalTurn`). -->
-    <div v-if="online && turnInfo.activeSideKey && !isLocalTurn && !gameEnd && !replayLocked" class="online-wait" role="status"
+    <div v-if="online && turnInfo.activeSideKey && !isLocalTurn && !gameEnd && !replayLocked && !duelHaltOpen" class="online-wait" role="status"
       :style="{ '--side': sideColor(turnInfo.activeSideKey) }">
       <span class="online-wait-dot" aria-hidden="true" />{{ $t('online.waitingTurn', { side: sideLabel(turnInfo.activeSideKey) }) }}
     </div>
@@ -4976,8 +5266,38 @@ function onMapDragEnd() {
   font-size: var(--fs-md);
   font-weight: 600;
   text-align: center;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   pointer-events: none;
   animation: hand-kept-in 240ms var(--ease-out);
+}
+/* Sa croix : seule partie cliquable du bandeau. */
+.hand-kept-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-right: -8px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-6);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--fs-lg);
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background-color 150ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .hand-kept-close:hover {
+    background: color-mix(in srgb, var(--side) 18%, transparent);
+  }
+}
+.hand-kept-close:focus-visible {
+  outline: 2px solid var(--side);
+  outline-offset: 2px;
 }
 @keyframes hand-kept-in {
   from { opacity: 0; transform: translate(-50%, -6px); }
@@ -5344,7 +5664,8 @@ polygon.hex.entry:hover {
 }
 
 .naval-org,
-.duel-recon {
+.duel-recon,
+.duel-halt {
   position: fixed;
   top: 84px;
   left: 50%;
@@ -5359,20 +5680,26 @@ polygon.hex.entry:hover {
   box-shadow: var(--shadow-widget);
   font-size: var(--fs-sm);
 }
-.duel-recon {
+.duel-recon,
+.duel-halt {
   border-top-color: var(--side);
 }
 .naval-org strong,
-.duel-recon strong {
+.duel-recon strong,
+.duel-halt strong {
   color: var(--side);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   font-weight: 700;
 }
 .naval-org p,
-.duel-recon p {
+.duel-recon p,
+.duel-halt p {
   margin: 6px 0;
   color: var(--c-brand-ink);
+}
+.duel-halt .duel-halt-status {
+  color: var(--c-steel);
 }
 .naval-org-missing,
 .duel-recon-count {

@@ -45,10 +45,27 @@
 //     les chits, ni les task forces de ses zones. La cible apprend lesquelles
 //     de ses task forces ont été survolées, et où (cf. server/src/duel.js::
 //     recon).
+//
+// ─── PAUSES DE FIN DE MOUVEMENT ─────────────────────────────────────────────
+// Réglages du scénario : `scenario.duel.pauses` du module — `combat`,
+// `raids`. Une fois les Mouvements des deux camps finis, la partie s'arrête
+// sur ce qui se règle à deux, dans cet ordre ; chaque pause ne se lève que
+// quand les DEUX joueurs ont cliqué « Continuer » (cf. `pausesAfter`,
+// server/src/duel.js::pauseAfter, HexMap.vue::duelHalt).
+//  1. Combat naval (`combat: true`) : des task forces des deux camps sont
+//     au contact (cf. `inContact`). Une bataille par groupe de task forces
+//     reliées de proche en proche par des contacts : ses hex (cf.
+//     `navalBattles`).
+//  2. Raids (`raids` : id de la phase de la piste — "airOperations" — que
+//     doit avoir le tour, cf. `turnInfo.skipPhases`) : la reconnaissance du
+//     tour précédent a posé au moins un pion "Sighted", d'un camp ou de
+//     l'autre. Ces pions restent sur la carte jusqu'à la fin de cette pause
+//     (cf. HexMap.vue::sightingGone).
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { hexDistance, neighborsOf } from './hex.js'
 import { hexId } from './calibration.js'
+import { slotOfStep, turnInfoOf } from './turnTrack.js'
 
 /** Phase de reconnaissance de la piste (id de `turnStructure.phases`). */
 export const RECON_PHASE = 'reconnaissance'
@@ -187,4 +204,61 @@ export function nightSince(since, current, nights) {
     if (nights.has(next) && !nights.has(next - 1)) return true
   }
   return false
+}
+
+/** Le pas `step` de la piste `track` est-il le dernier créneau de la phase
+ *  de Mouvement (`movementPhase`, id) de son tour ? Les deux camps ont alors
+ *  bougé, et le pas suivant commence par les pauses (cf. `pausesAfter`). */
+export function endsMovements(track, step, movementPhase) {
+  const slot = slotOfStep(track, step)
+  if (!slot || slot.phase !== movementPhase) return false
+  const next = slotOfStep(track, step + 1)
+  return !!next && (next.turn !== slot.turn || next.phase !== slot.phase)
+}
+
+/** Batailles navales de fin de Mouvement (pause 1) : les task forces
+ *  `pieces` (`{ id, side, col, row }`) des deux camps au contact
+ *  (`touching(a, b)`, cf. `inContact`), regroupées de proche en proche —
+ *  une bataille par groupe, ses hex ("CCRR", triés). */
+export function navalBattles(pieces, touching) {
+  const parent = new Map()
+  const root = (id) => {
+    while (parent.get(id) !== id) id = parent.get(id)
+    return id
+  }
+  pieces.forEach((piece, index) => {
+    for (const other of pieces.slice(index + 1)) {
+      if (piece.side === other.side || !touching(piece, other)) continue
+      for (const id of [piece.id, other.id]) if (!parent.has(id)) parent.set(id, id)
+      parent.set(root(piece.id), root(other.id))
+    }
+  })
+  const battles = new Map()
+  for (const piece of pieces.filter((candidate) => parent.has(candidate.id))) {
+    const key = root(piece.id)
+    battles.set(key, (battles.get(key) ?? new Set()).add(hexId(piece.col + 1, piece.row)))
+  }
+  return [...battles.values()].map((hexes) => [...hexes].sort()).sort((a, b) => a[0].localeCompare(b[0]))
+}
+
+/** Le tour `turn` de la piste `track` a-t-il des raids — la phase `phase`
+ *  (id) n'en est pas retirée (`turnInfo.skipPhases`) ? */
+export function raidsAllowed(track, turn, phase) {
+  return !!phase && !(turnInfoOf(track, turn)?.skipPhases ?? []).includes(phase)
+}
+
+/** Pauses du pas qui suit le pas `step` de la piste `track` (cf. l'en-tête,
+ *  « Pauses de fin de Mouvement »), dans l'ordre : `[{ kind: 'combat',
+ *  battles }, { kind: 'raids' }]`, vide hors de la fin des Mouvements.
+ *  `pauses` : `scenario.duel.pauses` ; `movementPhase` : id de la phase de
+ *  Mouvement ; `pieces`, `touching` : cf. `navalBattles` ; `sighted(tour)` :
+ *  la reconnaissance de ce tour a-t-elle posé un pion "Sighted" ? */
+export function pausesAfter(track, step, { pauses, movementPhase, pieces, touching, sighted }) {
+  if (!pauses || !endsMovements(track, step, movementPhase)) return []
+  const items = []
+  const battles = pauses.combat ? navalBattles(pieces, touching) : []
+  if (battles.length) items.push({ kind: 'combat', battles })
+  const turn = slotOfStep(track, step).turn
+  if (raidsAllowed(track, turn, pauses.raids) && sighted(turn - 1)) items.push({ kind: 'raids' })
+  return items
 }

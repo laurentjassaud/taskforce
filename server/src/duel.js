@@ -3,7 +3,7 @@ import { resolveEdges } from '../../shared/edges.js'
 import { hexExists, removedHexSet } from '../../shared/mapShape.js'
 import { hexId } from '../../shared/calibration.js'
 import { resolveTrack, duelTrackOptions, stepSequence, setupSteps, turnOfStep, slotOfStep } from '../../shared/turnTrack.js'
-import { RECON_PHASE, inContact, reconFits, resolveRecon, nightTurnsOf, nightSince } from '../../shared/duelRules.js'
+import { RECON_PHASE, inContact, reconFits, resolveRecon, nightTurnsOf, nightSince, pausesAfter } from '../../shared/duelRules.js'
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Arbitre des parties EN LIGNE à deux joueurs en double aveugle (mode `duel`,
@@ -16,10 +16,16 @@ import { RECON_PHASE, inContact, reconFits, resolveRecon, nightTurnsOf, nightSin
 //   - la reconnaissance — tirage des chits compris (cf. `recon`) : le
 //     chercheur ne reçoit que ses pions "Sighted", jamais les chits ni les
 //     task forces de ses zones ; l'adversaire, ses seules task forces
-//     survolées.
+//     survolées ;
+//   - les pauses de fin de Mouvement — combat naval, raids (cf.
+//     `pauseAfter`) — qu'il lève quand les deux joueurs ont cliqué
+//     « Continuer » (cf. rooms.js::recordReady) ;
+//   - « Mettre sur la carte » : une task force montrée par son joueur à
+//     l'adversaire (cf. `show`).
 // L'état propre au duel vit dans `game.duel` (cf. rooms.js::createGame) :
 // `seen` (camp -> { id de task force adverse : tour où il l'a découverte }),
-// `reconSteps` (pas de la piste où une reconnaissance a eu lieu).
+// `reconSteps` (pas de la piste où une reconnaissance a eu lieu), `halt`
+// (pause en cours, ou `null`).
 // ═══════════════════════════════════════════════════════════════════════════
 
 // Version de la piste des pas inscrits au journal (cf. HexMap.vue,
@@ -37,6 +43,11 @@ export function createDuelReferee(module, scenarioId) {
   const onMap = (col, row) => hexExists(col, row, module.map, removed)
   const nights = nightTurnsOf(module.turnTrack)
   const reconRules = scenario.duel.recon ?? null
+  const pauses = scenario.duel.pauses ?? null
+  // Phase de Mouvement : la première des phases du duel (cf. HexMap.vue,
+  // `MOVEMENT_PHASE`).
+  const movementPhase = (module.turnStructure?.phases ?? [])
+    .find((phase) => !scenario.duel.phases || scenario.duel.phases.includes(phase.id))?.id ?? null
   const sides = Object.keys(module.sides ?? {})
 
   // Task forces des deux camps (ni leurres ni marqueurs) : seuls pions du
@@ -66,6 +77,9 @@ export function createDuelReferee(module, scenarioId) {
   return {
     /** Camp qui a la main à chaque pas de la piste, mise en place comprise. */
     turnOrder: stepSequence(track),
+
+    /** Camps de la partie : chacun doit lever les pauses (cf. `pauseAfter`). */
+    sides,
 
     /** Camp du pion `id` s'il est une task force du duel, sinon `null`. */
     ownerOf: (id) => pieces.get(String(id))?.side ?? null,
@@ -100,7 +114,8 @@ export function createDuelReferee(module, scenarioId) {
 
     /** La task force `id` vient de bouger : au contact (cf. shared/
      *  duelRules.js::inContact) de task forces adverses qu'elle ne voyait
-     *  pas encore ? Chaque camp voit alors l'autre jusqu'à la nuit
+     *  pas encore — ou qui ne la voyaient pas, montrée par son joueur (cf.
+     *  `show`) ? Chaque camp voit alors l'autre jusqu'à la nuit
      *  suivante. Renvoie les données de l'entrée `contact` du journal (cf.
      *  HexMap.vue::applyDuelContact) — positions des task forces dévoilées
      *  comprises —, ou `null`. Jamais pendant la mise en place. */
@@ -109,7 +124,8 @@ export function createDuelReferee(module, scenarioId) {
       const at = positionOf(game, id)
       if (!piece || !at || game.turnStep < setupSteps(track)) return null
       const ids = piecesOf(game, enemyOf(piece.side))
-        .filter((enemy) => !seenBy(game, piece.side, enemy.id) && inContact(at, enemy, edges)).map((enemy) => enemy.id)
+        .filter((enemy) => (!seenBy(game, piece.side, enemy.id) || !seenBy(game, enemy.side, id)) && inContact(at, enemy, edges))
+        .map((enemy) => enemy.id)
       if (!ids.length) return null
       const turn = turnAt(game.turnStep)
       const other = enemyOf(piece.side)
@@ -157,6 +173,43 @@ export function createDuelReferee(module, scenarioId) {
         target: { side, step, turn, track: TRACK_VERSION, zones: [{ fleets }], hexes },
         targetSide,
       }
+    },
+
+    /** Pauses du pas qui suit le pas `step` (cf. shared/duelRules.js::
+     *  pausesAfter) — combat naval entre les task forces au contact, raids
+     *  si la reconnaissance du tour précédent a posé un pion "Sighted" (cf.
+     *  ses entrées `duelRecon` du chercheur, au journal) : données de
+     *  l'entrée `duelHalt` du journal (`{ step, turn, items }`), ou `null`
+     *  sans pause. */
+    pauseAfter(game, step) {
+      const items = pausesAfter(track, step, {
+        pauses,
+        movementPhase,
+        pieces: sides.flatMap((side) => piecesOf(game, side)),
+        touching: (a, b) => inContact(a, b, edges),
+        sighted: (turn) => game.journal.some((entry) => entry.kind === 'duelRecon' && entry.data?.turn === turn
+          && entry.data.zones?.some((zone) => zone.sightings?.length)),
+      })
+      return items.length ? { step: step + 1, turn: turnAt(step + 1), items, track: TRACK_VERSION } : null
+    },
+
+    /** « Mettre sur la carte » : le camp `side` montre sa task force `id`
+     *  à l'adversaire, qui la voit — et la voit bouger — jusqu'à la nuit
+     *  suivante, comme au contact. À tout moment après la mise en place,
+     *  si l'adversaire ne la voit pas déjà. Renvoie les données de l'entrée
+     *  `duelShown` du journal, position comprise (cf. HexMap.vue::
+     *  applyDuelShown). */
+    show(game, side, id) {
+      const piece = pieces.get(String(id))
+      const at = piece ? positionOf(game, piece.id) : null
+      const other = enemyOf(side)
+      if (!piece || piece.side !== side || !at || game.turnStep < setupSteps(track) || seenBy(game, other, piece.id)) {
+        throw new RoomError('bad-show')
+      }
+      const turn = turnAt(game.turnStep)
+      game.duel.seen[other] = { ...game.duel.seen[other], [piece.id]: turn }
+      return { step: game.turnStep, turn, side, unitId: piece.id, hex: hexId(at.col + 1, at.row), positions: { [piece.id]: { ...at } },
+        track: TRACK_VERSION }
     },
   }
 }

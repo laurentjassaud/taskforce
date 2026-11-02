@@ -2,7 +2,9 @@
 // ═══════════════════════════════════════════════════════════════════════════
 // StackPopup.vue — fenêtre de survol d'une pile : montre, en grand et côte à
 // côte, tous les pions d'un hex qui en porte plusieurs (unités, marqueurs,
-// pions de repérage...), que l'empilement sur la carte masque en partie.
+// pions de repérage...), que l'empilement sur la carte masque en partie —
+// à deux joueurs, ceux d'un hex qui n'en porte qu'un, plus grands encore
+// (`large`).
 // Ne connaît rien des règles : HexMap.vue lui passe la pile déjà triée (du
 // dessus vers le dessous, cf. `hoveredStackCounters`) et le rectangle écran
 // du pion survolé, à côté duquel elle s'affiche.
@@ -24,6 +26,9 @@ const props = defineProps({
   // Rectangle écran du pion survolé — { left, top, right, bottom }.
   anchor: { type: Object, required: true },
   title: { type: String, default: '' },
+  // Pions plus grands (deux joueurs, cf. HexMap.vue::hoveredStackCounters) :
+  // de quoi lire la désignation d'une task force.
+  large: { type: Boolean, default: false },
 })
 
 const GAP = 10
@@ -48,7 +53,7 @@ watch(() => [props.anchor, props.counters.length], () => nextTick(place), { imme
 
 <template>
   <Teleport to="body">
-    <div ref="popupRef" class="stack-popup" :style="{ left: position.left + 'px', top: position.top + 'px' }">
+    <div ref="popupRef" class="stack-popup" :class="{ 'sp-large': large }" :style="{ left: position.left + 'px', top: position.top + 'px' }">
       <div v-if="title" class="sp-title">{{ title }}</div>
       <div class="sp-counters">
         <figure v-for="counter in counters" :key="counter.id" class="sp-counter">
@@ -126,5 +131,19 @@ watch(() => [props.anchor, props.counters.length], () => nextTick(place), { imme
   line-height: 1.2;
   font-size: var(--fs-xs);
   color: var(--c-panel-text);
+}
+
+.sp-large .sp-img {
+  width: 112px;
+  height: 112px;
+}
+
+.sp-large .sp-name,
+.sp-large .sp-detail {
+  max-width: 112px;
+}
+
+.sp-large .sp-name {
+  font-size: var(--fs-sm);
 }
 </style>
