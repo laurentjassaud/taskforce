@@ -59,8 +59,10 @@
 //  2. Raids (`raids` : id de la phase de la piste — "airOperations" — que
 //     doit avoir le tour, cf. `turnInfo.skipPhases`) : la reconnaissance du
 //     tour précédent a posé au moins un pion "Sighted", d'un camp ou de
-//     l'autre. Ces pions restent sur la carte jusqu'à la fin de cette pause
-//     (cf. HexMap.vue::sightingGone).
+//     l'autre — ou le scénario a des cibles toujours connues (`raidTargets`,
+//     hex "CCRR", ex. l'île de Midway) : la pause s'ouvre alors à chaque
+//     tour de raids. Les pions "Sighted" restent sur la carte jusqu'à la fin
+//     de cette pause (cf. HexMap.vue::sightingGone).
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { hexDistance, neighborsOf } from './hex.js'
@@ -252,13 +254,14 @@ export function raidsAllowed(track, turn, phase) {
  *  battles }, { kind: 'raids' }]`, vide hors de la fin des Mouvements.
  *  `pauses` : `scenario.duel.pauses` ; `movementPhase` : id de la phase de
  *  Mouvement ; `pieces`, `touching` : cf. `navalBattles` ; `sighted(tour)` :
- *  la reconnaissance de ce tour a-t-elle posé un pion "Sighted" ? */
+ *  la reconnaissance de ce tour a-t-elle posé un pion "Sighted" ? (inutile
+ *  avec des cibles toujours connues, `pauses.raidTargets`) */
 export function pausesAfter(track, step, { pauses, movementPhase, pieces, touching, sighted }) {
   if (!pauses || !endsMovements(track, step, movementPhase)) return []
   const items = []
   const battles = pauses.combat ? navalBattles(pieces, touching) : []
   if (battles.length) items.push({ kind: 'combat', battles })
   const turn = slotOfStep(track, step).turn
-  if (raidsAllowed(track, turn, pauses.raids) && sighted(turn - 1)) items.push({ kind: 'raids' })
+  if (raidsAllowed(track, turn, pauses.raids) && (pauses.raidTargets?.length || sighted(turn - 1))) items.push({ kind: 'raids' })
   return items
 }

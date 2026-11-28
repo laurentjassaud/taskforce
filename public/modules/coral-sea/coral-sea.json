@@ -7,6 +7,7 @@
       "Japonais": "Japanese",
       "Américains": "Americans",
       "Scenario 5 : Bataille de la mer de Corail": "Scenario 5: Battle of the Coral Sea",
+      "Scenario 6 : Bataille de Midway": "Scenario 6: Battle of Midway",
       "Renfort japonais": "Japanese reinforcements",
       "Renfort américains": "American reinforcements",
       "Mouvement naval": "Naval Movement",
@@ -964,6 +965,45 @@
             }
           }
         ]
+      }
+    },
+    {
+      "id": "scenario-6",
+      "label": "Scenario 6 : Bataille de Midway",
+      "deployment": "setup",
+      "parties": ["duel"],
+      "board": {
+        "_comment": "Plateau propre au scénario, à la place de celui du module (cf. shared/scenarioBoard.js) : titre ; carte — même forme que `map` du module : 29 colonnes de 19 hex, sans la ligne 01 des colonnes impaires ; terrain — aucun obstacle à Midway ; dernier tour de la piste ; task forces en jeu (12 par camp) ; rôles changés (une 4e task force porte-avions japonaise).",
+        "name": "Battle of Midway, June 5-6, 1942",
+        "map": {
+          "url": "/modules/coral-sea/images/midway-map.jpg",
+          "imageWidth": 4018,
+          "imageHeight": 2872,
+          "cols": 29,
+          "rows": 19,
+          "orientation": "flat-top",
+          "evenColShift": "+rowStep/2",
+          "evenColMinus": false,
+          "removedHexes": "0101,0301,0501,0701,0901,1101,1301,1501,1701,1901,2101,2301,2501,2701,2901",
+          "calibration": { "x0": 318, "y0": 116.4, "colStep": 120.4, "a": 80.3, "rowStep": 139.1 }
+        },
+        "terrain": {},
+        "turns": 22,
+        "taskForces": {
+          "ijn": ["ijn-tf1", "ijn-tf2", "ijn-tf3", "ijn-tf4", "ijn-tf5", "ijn-tf6", "ijn-tf7", "ijn-tf8", "ijn-tf9", "ijn-tf10", "ijn-tf11", "ijn-tf12"],
+          "usn": ["usn-tf1", "usn-tf2", "usn-tf3", "usn-tf4", "usn-tf5", "usn-tf6", "usn-tf7", "usn-tf8", "usn-tf9", "usn-tf10", "usn-tf11", "usn-tf12"]
+        },
+        "roles": { "ijn-tf4": "carrier" }
+      },
+      "duel": {
+        "_comment": "Mêmes réglages qu'au scénario 5 (cf. son `_comment`). Zones de mise en place : japonaise — les hex adjacents aux côtés d'hex orange, du côté japonais de la ligne ; américaine — derrière la ligne de départ bleue, prolongée tout droit jusqu'au bord de la carte. `pauses.raidTargets` : cibles toujours connues — l'île de Midway (1409) — : la pause des raids s'ouvre à chaque tour de raids, pion Sighted ou non.",
+        "phases": ["navalMovement", "reconnaissance"],
+        "recon": { "role": "carrier", "range": 8, "zones": { "ijn": 1, "usn": 2 }, "carriers": { "ijn": 4, "usn": 3 } },
+        "pauses": { "combat": true, "raids": "airOperations", "raidTargets": ["1409"] },
+        "setup": {
+          "ijn": { "hexes": ["1103", "1003", "0904", "0804", "0705", "0605-0613", "0714", "0814", "0915", "1015", "1116", "1216"], "color": "var(--c-ijn)" },
+          "usn": { "hexes": ["1702", "1717-1719", "1801-1802", "1816-1819", "1902-1903", "1916-1919", "2001-2003", "2015-2019", "2102-2104", "2115-2119", "2201-2204", "2214-2219", "2302-2319", "2401-2419", "2502-2519", "2601-2619", "2702-2719", "2801-2819", "2902-2919"], "color": "var(--c-zone-usn)" }
+        }
       }
     }
   ],

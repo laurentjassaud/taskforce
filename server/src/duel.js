@@ -4,6 +4,7 @@ import { hexExists, removedHexSet } from '../../shared/mapShape.js'
 import { hexId } from '../../shared/calibration.js'
 import { resolveTrack, duelTrackOptions, stepSequence, setupSteps, turnOfStep, slotOfStep } from '../../shared/turnTrack.js'
 import { RECON_PHASE, inContact, reconFits, resolveRecon, nightTurnsOf, nightSince, pausesAfter } from '../../shared/duelRules.js'
+import { moduleForScenario } from '../../shared/scenarioBoard.js'
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Arbitre des parties EN LIGNE à deux joueurs en double aveugle (mode `duel`,
@@ -33,8 +34,11 @@ import { RECON_PHASE, inContact, reconFits, resolveRecon, nightTurnsOf, nightSin
 const TRACK_VERSION = 2
 
 /** Arbitre du duel pour le scénario `scenarioId` du module `module` (JSON
- *  complet), ou `null` si ce scénario ne se joue pas à deux. */
-export function createDuelReferee(module, scenarioId) {
+ *  complet), ou `null` si ce scénario ne se joue pas à deux. Sur le plateau
+ *  du scénario s'il en a un à lui (cf. shared/scenarioBoard.js) : sa carte,
+ *  son terrain, sa piste, ses task forces. */
+export function createDuelReferee(fullModule, scenarioId) {
+  const module = moduleForScenario(fullModule, scenarioId)
   const scenario = (module.scenarios ?? []).find((entry) => entry.id === scenarioId) ?? module.scenarios?.[0] ?? null
   if (!scenario?.duel || !module.turnTrack) return null
   const track = resolveTrack(module, duelTrackOptions(module, scenario))

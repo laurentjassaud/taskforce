@@ -1,6 +1,6 @@
 <script setup>
-import { ref, watch } from 'vue'
-import { PARTY_OPTIONS } from '../lib/gameSettings.js'
+import { ref, computed, watch } from 'vue'
+import { PARTY_OPTIONS, partyForScenario } from '../lib/gameSettings.js'
 
 // Étapes de la création d'une partie solo (cf. SoloHome.vue) : 1. scénario,
 // 2. mode de jeu (cf. gameSettings.js::PARTY_OPTIONS — ceux pas encore
@@ -34,6 +34,11 @@ watch(() => props.scenarios, (list) => {
   }
 }, { immediate: true })
 
+// Modes du scénario choisi (ex. Midway, à deux seulement) : les autres sont
+// grisés, et un mode écarté retombe sur le premier des siens.
+const scenarioOption = computed(() => props.scenarios.find((option) => option.id === scenario.value) ?? null)
+const outOfScenario = (option) => !!scenarioOption.value?.parties && !scenarioOption.value.parties.includes(option.id)
+watch(scenarioOption, (option) => { party.value = partyForScenario(party.value, option) }, { immediate: true })
 watch([scenario, party], () => {
   settings.value = { ...settings.value, scenario: scenario.value, party: party.value }
 }, { immediate: true })
@@ -62,13 +67,14 @@ watch([scenario, party], () => {
       <h2>{{ $t('setup.gameMode') }}</h2>
       <div class="choices" role="radiogroup" :aria-label="$t('setup.gameMode')">
         <label v-for="opt in PARTY_OPTIONS" :key="opt.id" class="choice"
-          :class="{ selected: party === opt.id, disabled: opt.available === false }">
-          <input v-model="party" type="radio" name="party" :value="opt.id" :disabled="opt.available === false" />
+          :class="{ selected: party === opt.id, disabled: opt.available === false || outOfScenario(opt) }">
+          <input v-model="party" type="radio" name="party" :value="opt.id" :disabled="opt.available === false || outOfScenario(opt)" />
           <span class="choice-mark" aria-hidden="true" />
           <span class="choice-body">
             <span class="choice-title">{{ opt.label }}</span>
             <span class="choice-text">{{ $t(`setup.partyHint.${opt.id}`) }}</span>
             <span v-if="opt.available === false" class="badge">{{ $t('common.comingSoon') }}</span>
+            <span v-else-if="outOfScenario(opt)" class="badge">{{ $t('setup.notInScenario') }}</span>
           </span>
         </label>
       </div>

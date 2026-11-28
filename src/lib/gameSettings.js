@@ -8,9 +8,10 @@ import { t, mt } from '../i18n/index.js'
 
 // --- Scénarios ---------------------------------------------------------------
 // Chaque module déclare ses scénarios (`module.scenarios`, cf. coral-sea.json) :
-// `{ id, label, deployment, available }`. Le MOTEUR, lui, sait quels
-// modes de déploiement il applique (`SUPPORTED_DEPLOYMENTS`) : un scénario
-// dont le déploiement n'est pas encore implémenté est proposé grisé ("Bientôt
+// `{ id, label, deployment, available, parties }` — `parties` : ids des seuls
+// modes de jeu où il se joue (ex. Midway, à deux seulement), tous à défaut.
+// Le MOTEUR, lui, sait quels modes de déploiement il applique
+// (`SUPPORTED_DEPLOYMENTS`) : un scénario dont le déploiement n'est pas encore implémenté est proposé grisé ("Bientôt
 // disponible") et jamais retenu (cf. `scenarioOptions`, `resolveSettings`) —
 // c'est le cas d'un placement libre, qui demande un déploiement au
 // choix des joueurs que HexMap.vue ne fait pas encore.
@@ -23,8 +24,9 @@ export const DEFAULT_SCENARIOS = [{ id: 'historique', get label() { return t('se
 
 /** Scénarios proposés pour `module` (JSON du module, ou `null` s'il n'est pas
  *  encore connu) — `DEFAULT_SCENARIOS` à défaut —, chacun complété :
- *  `{ id, label, deployment, available }`, `available` étant faux si le module l'écarte ou si le moteur n'en sait pas
- *  appliquer le déploiement. */
+ *  `{ id, label, deployment, available, parties }`, `available` étant faux si le module l'écarte ou si le moteur n'en sait pas
+ *  appliquer le déploiement ; `parties`, `null` s'il se joue dans tous les
+ *  modes. */
 export function scenarioOptions(module) {
   const declared = Array.isArray(module?.scenarios) && module.scenarios.length ? module.scenarios : DEFAULT_SCENARIOS
   return declared
@@ -36,6 +38,7 @@ export function scenarioOptions(module) {
         get label() { return mt(scenario.label) ?? scenario.id },
         deployment,
         available: scenario.available !== false && SUPPORTED_DEPLOYMENTS.includes(deployment),
+        parties: Array.isArray(scenario.parties) && scenario.parties.length ? scenario.parties : null,
       }
     })
 }
@@ -59,11 +62,10 @@ export const PARTY_OPTIONS = [
 
 // Réglages qui changent les RÈGLES de la partie : seuls ceux-là comptent pour
 // savoir si une sauvegarde peut être reprise telle quelle (cf.
-// lib/journalStorage.js::sameSettings). `scenario` n'en fait pas partie tant
-// que le seul déploiement appliqué est 'setup' (cf. `SUPPORTED_DEPLOYMENTS`)
-// — à ajouter ici le jour où deux scénarios disponibles déploieront
-// différemment.
-export const RULE_SETTING_KEYS = ['party']
+// lib/journalStorage.js::sameSettings). `scenario` en fait partie : deux
+// scénarios ne se jouent pas forcément sur la même carte (cf.
+// shared/scenarioBoard.js).
+export const RULE_SETTING_KEYS = ['party', 'scenario']
 
 const labelOf = (options, id) => (options.find((option) => option.id === id) ?? options[0]).label
 
@@ -94,7 +96,17 @@ export function resolveSettings(raw, scenarios = null) {
   const scenario = scenarios
     ? pick(scenarios, raw?.scenario, defaults.scenario)
     : (SCENARIO_ID_RE.test(raw?.scenario ?? '') ? raw.scenario : defaults.scenario)
-  return { scenario, party: pick(PARTY_OPTIONS, raw?.party, defaults.party) }
+  const party = pick(PARTY_OPTIONS, raw?.party, defaults.party)
+  return { scenario, party: partyForScenario(party, scenarios?.find((option) => option.id === scenario)) }
+}
+
+/** Mode `party` s'il se joue dans le scénario `scenario` (cf.
+ *  `scenarioOptions`, `parties`), sinon le premier mode disponible du
+ *  scénario. */
+export function partyForScenario(party, scenario) {
+  const allowed = scenario?.parties
+  if (!allowed || allowed.includes(party)) return party
+  return PARTY_OPTIONS.find((option) => allowed.includes(option.id) && option.available !== false)?.id ?? party
 }
 
 /** Libellés affichés dans le bandeau de la partie et la liste des parties —

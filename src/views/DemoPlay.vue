@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import HexMap from '../components/HexMap.vue'
 import { stashPendingReplay } from '../lib/journalStorage.js'
 import { fetchModule } from '../lib/moduleLoader.js'
+import { moduleForScenario } from '../../shared/scenarioBoard.js'
 import { resolveSettings, describeSettings, scenarioOptions } from '../lib/gameSettings.js'
 import { registerModuleTexts } from '../i18n/index.js'
 import { APP_RELEASE, APP_VERSION } from '../lib/bugReport.js'
@@ -33,6 +34,9 @@ const settingsInfo = computed(() => describeSettings(settings.value, scenarios.v
 // `duel`).
 const isAssistedParty = computed(() => ['assiste', 'duel'].includes(settings.value.party))
 const isDuelParty = computed(() => settings.value.party === 'duel')
+// Le module tel que le joue le scénario choisi : sa carte à lui s'il en a
+// une (ex. Midway, cf. shared/scenarioBoard.js).
+const board = computed(() => (module.value ? moduleForScenario(module.value, settings.value.scenario) : null))
 
 // Clé de la carte : change avec les réglages, ce qui la REMONTE à neuf —
 // une partie ne change jamais de mode en cours de route (les règles du mode
@@ -55,7 +59,7 @@ onMounted(async () => {
   const data = await fetchModule(entry.path)
   registerModuleTexts(data)
   module.value = data
-  document.title = module.value.name
+  document.title = board.value.name
   if (module.value.favicon) {
     let link = document.querySelector('link[rel="icon"]')
     if (!link) {
@@ -73,7 +77,7 @@ onMounted(async () => {
     <p v-if="module" class="setup-banner"><span class="version" :title="APP_VERSION">v. {{ APP_RELEASE }}</span>
       {{ $t('summary.scenario', { name: settingsInfo.scenario }) }} · {{ $t('summary.party', { name: settingsInfo.party }) }}
     </p>
-    <HexMap v-if="module" :key="mapKey" :module="module" :module-id="moduleId" :assisted="isAssistedParty" :duel="isDuelParty"
+    <HexMap v-if="module" :key="mapKey" :module="board" :module-id="moduleId" :assisted="isAssistedParty" :duel="isDuelParty"
       :settings="settings" @restart-with="restartWith" />
   </div>
 </template>

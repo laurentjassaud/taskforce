@@ -7,6 +7,7 @@ import HexMap from '../components/HexMap.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import RestoreSaveButton from '../components/RestoreSaveButton.vue'
 import { fetchModule } from '../lib/moduleLoader.js'
+import { moduleForScenario } from '../../shared/scenarioBoard.js'
 import { downloadText } from '../lib/journalStorage.js'
 import { resolveSettings, describeSettings, scenarioOptions } from '../lib/gameSettings.js'
 import { t, mt, errorMessage, registerModuleTexts } from '../i18n/index.js'
@@ -85,6 +86,9 @@ const scenarios = computed(() => (moduleData.value ? scenarioOptions(moduleData.
 const settings = computed(() => resolveSettings(gameSummary.value?.settings, scenarios.value))
 const settingsInfo = computed(() => describeSettings(settings.value, scenarios.value))
 const isDuelParty = computed(() => settings.value.party === 'duel')
+// Le module tel que le joue le scénario de la partie : sa carte à lui s'il
+// en a une (ex. Midway, cf. shared/scenarioBoard.js) — comme l'arbitre.
+const board = computed(() => (moduleData.value ? moduleForScenario(moduleData.value, settings.value.scenario) : null))
 const isAssistedParty = computed(() => ['assiste', 'duel'].includes(settings.value.party))
 
 // Un journal joué avec d'autres réglages ne peut pas être repris ici : les
@@ -172,7 +176,7 @@ async function loadGame() {
     const data = await fetchModule(entry.path)
     registerModuleTexts(data)
     moduleData.value = data
-    document.title = data.name
+    document.title = board.value.name
     form.value.side = sides.value.find((side) => !takenSides.value.has(side)) ?? ''
   } catch (error) {
     loadError.value = errorMessage(error.message)
@@ -328,7 +332,7 @@ onUnmounted(() => {
     </p>
     <HexMap
       ref="hexMapRef"
-      :module="moduleData"
+      :module="board"
       :module-id="gameSummary.moduleId"
       :initial-positions="room.boardState"
       :initial-turn-step="room.turnStep ?? 0"

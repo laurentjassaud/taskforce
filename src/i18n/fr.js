@@ -100,6 +100,7 @@ export default {
     stepOf: 'Étape {step} / {total}',
     chooseScenario: 'Choisir le scénario',
     gameMode: 'Choisir le mode de jeu',
+    notInScenario: 'Pas dans ce scénario',
     partyHint: {
       duel: 'Deux joueurs sur le même écran, chacun à son tour : chaque camp ne voit que ses forces et ce qu’il a repéré de l’adversaire.',
       assiste: 'Vous jouez contre l’IA. Ses forces sont sur la carte, mêlées à des leurres. Le jeu déroule les phases du tour et applique les règles.',

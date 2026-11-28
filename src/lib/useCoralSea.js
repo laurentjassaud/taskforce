@@ -350,13 +350,15 @@ export function useCoralSea(moduleId, ctx = {}) {
   /** Pion déclaré `id` (cf. coral-sea.json), ou `null`. */
   const counterById = (id) => allCounters.find((counter) => String(counter.id) === String(id)) ?? null
   // Moteurs du scénario joué — constitution des flottes, placement,
-  // déplacement (cf. lib/coralSea/scenarios/).
-  const engines = active.value ? scenarioEngines(ctx.scenario?.id) : null
+  // déplacement (cf. lib/coralSea/scenarios/). Aucun à deux joueurs (`ctx.
+  // duel`) : ils ne servent qu'à l'IA — un scénario joué seulement à deux
+  // (ex. Midway) n'en a pas.
+  const engines = active.value && !ctx.duel ? scenarioEngines(ctx.scenario?.id) : null
 
   // Rôle secret de chaque leurre japonais, tiré au coup d'envoi par le
   // moteur de constitution des flottes : la task force qu'il porte, ou rien
   // (vrai leurre) ; et la formation tirée.
-  const composed = active.value
+  const composed = engines
     ? engines.fleets.composeFleets({ scenario: ctx.scenario, fleets: ctx.fleets, allCounters,
         dummyIds: allCounters.filter(isDummy).map((counter) => String(counter.id)) })
     : null
@@ -398,8 +400,8 @@ export function useCoralSea(moduleId, ctx = {}) {
   // nuit) : id -> id de leur meneur, qu'ils suivent en restant adjacents
   // (cf. `followTarget`) ; pas d'hex-objectif à eux. Puis l'hex-objectif de
   // chaque meneur. Tirés au coup d'envoi par le moteur de placement.
-  const leaders = ref(active.value ? engines.placement.drawGroups(dummyRoles.value, behaviorOf) : {})
-  const objectives = ref(active.value
+  const leaders = ref(engines ? engines.placement.drawGroups(dummyRoles.value, behaviorOf) : {})
+  const objectives = ref(engines
     ? engines.placement.drawObjectives({
         counterIds: allCounters.filter(isIjnTaskForce).map((counter) => String(counter.id)).filter((id) => !leaders.value[id]),
         roles: dummyRoles.value, behaviorOf, arrivalHexes: ctx.terrain?.ijnArrivalHexes,
@@ -407,13 +409,13 @@ export function useCoralSea(moduleId, ctx = {}) {
     : {})
   // Décideur du mouvement japonais du scénario, avec sa mémoire (cf.
   // `movementPlan`).
-  const planMovement = active.value ? engines.movement.createMovementPlanner() : null
+  const planMovement = engines ? engines.movement.createMovementPlanner() : null
 
   /** Ce pion est-il posé sur la carte au chargement (cf. le moteur de
    *  placement — au scénario 5, les leurres japonais, tirés dans leur plage
    *  `setup`) ? Tous les autres partent du panneau. */
   function autoPlacesAtLoad(counter) {
-    if (!active.value) return null
+    if (!engines) return null
     return engines.placement.deploysAtLoad(counter)
   }
 
@@ -421,7 +423,7 @@ export function useCoralSea(moduleId, ctx = {}) {
    *  total du moteur de placement (le même que celui des renforts de
    *  leurres). */
   function setupCount(counters) {
-    if (!active.value) return null
+    if (!engines) return null
     const count = counters.filter((counter) => counter.faction === 'usn' && counter.type === 'task force').length
     return { count, total: engines.placement.setupTotal }
   }
@@ -452,7 +454,7 @@ export function useCoralSea(moduleId, ctx = {}) {
    *  de déplacement du scénario (ex. allure de transport), ou `null` (allure
    *  de la piste). */
   function movementAllowance(counter, turnInfo) {
-    if (!active.value) return null
+    if (!engines) return null
     return engines.movement.allowance(counter, turnInfo, { transport: isTransport(counter) })
   }
 
@@ -857,7 +859,7 @@ export function useCoralSea(moduleId, ctx = {}) {
   /** Placement initial des groupes (`placed`, pions déjà tirés dans leur
    *  plage, modifiés sur place) : cf. le moteur de placement du scénario. */
   function arrangeInitialPositions(placed, adjacentHexes) {
-    if (!active.value) return
+    if (!engines) return
     engines.placement.arrangeInitialPositions(placed, adjacentHexes, leaders.value)
   }
 
@@ -914,7 +916,7 @@ export function useCoralSea(moduleId, ctx = {}) {
    *  son `createTargetFilter`). `[{ source, targets }]`, sources sans cible
    *  comprises ; `null` hors mer de Corail. */
   function reconChecks(counters, side = 'ijn', step = null) {
-    if (!active.value) return null
+    if (!engines) return null
     const searched = new Set(counters.filter((counter) => counter.searchResult && counter.step === step)
       .map((counter) => counter.col + ',' + counter.row))
     const enemies = new Map()
@@ -952,7 +954,7 @@ export function useCoralSea(moduleId, ctx = {}) {
    *  side, action, priority, trace, options }` — `options`, nombre de
    *  couples pesés —, ou `null` sans check. */
   function reconChoice(checks, counters) {
-    if (!active.value) return null
+    if (!engines) return null
     const lastSeen = (id) => lastSightings.get(id) ?? null
     const choice = engines.recon.chooseRecon(checks, counters, { taskForceOf, behaviorOf, lastSeen })
     return choice && { ...choice, side: 'ijn' }
@@ -1019,7 +1021,7 @@ export function useCoralSea(moduleId, ctx = {}) {
    *  id, col, row }], roles, leaders }`, ou `null` s'il n'y a rien à poser
    *  (cf. `applyDummyReinforcement`). */
   function planDummyReinforcement(counters, sightings, freeDummyIds) {
-    if (!active.value) return null
+    if (!engines) return null
     return engines.placement.planDummyReinforcement({ counters, sightings, freeDummyIds })
   }
 
@@ -1029,7 +1031,7 @@ export function useCoralSea(moduleId, ctx = {}) {
    *  `null` sinon. Le moment (phase Mouvement US, avant tout mouvement) est
    *  vérifié par HexMap.vue. */
   function playerDummyReinforcement(counter, turnInfo) {
-    if (!dummyReinforcementTurn(turnInfo)) return null
+    if (!engines || !dummyReinforcementTurn(turnInfo)) return null
     return engines.placement.playerDummyReinforcement(counter)
   }
 
@@ -1862,6 +1864,9 @@ export function useCoralSea(moduleId, ctx = {}) {
       setupSecrets: () => null,
       movementAllowance: () => null, barredHexes: () => null, movementEndRemovals: () => [],
       alliedFleetSide: null, fleetDisplay: () => null,
+      // Sans composition, aucune task force ne « perd » ses porte-avions :
+      // pas de conversion en Fleet TF (cf. HexMap.vue::convertCarrierlessFleets).
+      isCarrierless: () => false,
     }),
   }
 }

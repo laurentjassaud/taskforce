@@ -98,6 +98,7 @@ export default {
     stepOf: 'Step {step} / {total}',
     chooseScenario: 'Choose the scenario',
     gameMode: 'Choose the game mode',
+    notInScenario: 'Not in this scenario',
     partyHint: {
       duel: 'Two players on the same screen, taking turns: each side only sees its own forces and what it has sighted of the enemy.',
       assiste: 'You play against the AI. Its forces are on the map, mixed with dummies. The game runs the phases of the turn and enforces the rules.',
